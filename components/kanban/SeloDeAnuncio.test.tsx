@@ -6,7 +6,7 @@ import { SeloDeAnuncio } from "./SeloDeAnuncio";
 describe("SeloDeAnuncio", () => {
   it("mostra a origem do negócio que veio de anúncio", () => {
     render(<SeloDeAnuncio tags={["vip", "Meta_ads"]} />);
-    expect(screen.getByTestId("card-anuncio")).toHaveTextContent("Meta Ads");
+    expect(screen.getByTestId("card-anuncio")).toHaveTextContent("Meta_ads");
   });
 
   it("sem etiqueta de anúncio, não desenha nada", () => {

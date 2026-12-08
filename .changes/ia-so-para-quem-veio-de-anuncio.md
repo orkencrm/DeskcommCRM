@@ -8,4 +8,4 @@ Um número de WhatsApp pode ser configurado para a IA responder apenas quem cheg
 
 A conversa de quem clicou num anúncio passa a mostrar a etiqueta Meta_ads na lista do Inbox.
 
-No funil, o card do negócio que veio de anúncio mostra o selo Meta Ads ou Google Ads.
+No funil, o card do negócio que veio de anúncio mostra a etiqueta Meta_ads ou Google_ads, a mesma do Inbox.
