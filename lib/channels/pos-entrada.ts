@@ -69,7 +69,7 @@ import { encerrarFollowupsDaProspeccao } from "@/lib/followup/encerrar-pela-recu
 import { ehContatoDoNumeroInterno } from "@/lib/escalacao/numero-interno-de-aviso";
 import { acelerarFollowupDoInbound, drenarEventosDoInbound } from "@/lib/dev/kick-local-pipeline";
 import { origemDoNegocioPeloCanal } from "@/lib/channels/origem-do-negocio";
-import { autorizarQuemVeioDeAnuncio } from "@/lib/ai/elegibilidade/anuncio";
+import { autorizarQuemVeioDeAnuncio, etiquetarQuemVeioDeAnuncio } from "@/lib/ai/elegibilidade/anuncio";
 import { autorizarContatoParaIA } from "@/lib/ai/elegibilidade/autorizacao";
 import { casarCampanha, lerCampanhas } from "@/lib/ai/elegibilidade/campanha";
 import { lerPessoalDoContato } from "@/lib/contacts/contato-pessoal";
@@ -250,6 +250,7 @@ export async function aplicarEfeitosPosEntrada(
   await avaliarCampanha(admin, entrada);
   // Depois da campanha: ela escolhe o agente e só roda para quem ainda não foi autorizado.
   await autorizarQuemVeioDeAnuncio(admin, entrada);
+  await etiquetarQuemVeioDeAnuncio(admin, entrada);
   const sinal = {
     organizationId: entrada.organizationId,
     contactId: entrada.contactId,
@@ -506,6 +507,7 @@ export async function aplicarEfeitosDaRecuperacao(
     }
     await passoDaRecuperacao("campanha", () => avaliarCampanha(admin, entrada), entrada);
     await passoDaRecuperacao("anuncio", () => autorizarQuemVeioDeAnuncio(admin, entrada), entrada);
+    await passoDaRecuperacao("etiqueta-anuncio", () => etiquetarQuemVeioDeAnuncio(admin, entrada), entrada);
 
     // Só a reatividade e o texto dos follow-ups: a mesma linha que o handler do
     // event_log recebe, montada aqui e nunca gravada.

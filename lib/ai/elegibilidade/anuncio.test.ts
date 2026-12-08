@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { autorizarQuemVeioDeAnuncio } from "./anuncio";
+import { autorizarQuemVeioDeAnuncio, etiquetarQuemVeioDeAnuncio } from "./anuncio";
 import { autorizarContatoParaIA } from "./autorizacao";
 
 vi.mock("./autorizacao", () => ({
@@ -58,5 +58,29 @@ describe("autorizarQuemVeioDeAnuncio", () => {
   it("reentrega sem id da mensagem não autoriza", async () => {
     await autorizarQuemVeioDeAnuncio(banco(SO_ANUNCIO, DE_ANUNCIO), { ...entrada, messageId: null });
     expect(autorizarContatoParaIA).not.toHaveBeenCalled();
+  });
+});
+
+describe("etiquetarQuemVeioDeAnuncio", () => {
+  function comRpc(mensagem: Record<string, unknown>) {
+    const rpc = vi.fn(async () => ({ error: null }));
+    const admin = Object.assign(banco({}, mensagem), { rpc }) as unknown as SupabaseClient;
+    return { admin, rpc };
+  }
+
+  it("mensagem de anúncio grava a etiqueta no contato, mesmo com o canal aberto", async () => {
+    const { admin, rpc } = comRpc(DE_ANUNCIO);
+    await etiquetarQuemVeioDeAnuncio(admin, entrada);
+    expect(rpc).toHaveBeenCalledWith("fn_contato_adicionar_etiquetas", {
+      p_org: "org",
+      p_contato: "contato",
+      p_etiquetas: ["Meta_ads"],
+    });
+  });
+
+  it("mensagem comum não etiqueta", async () => {
+    const { admin, rpc } = comRpc({});
+    await etiquetarQuemVeioDeAnuncio(admin, entrada);
+    expect(rpc).not.toHaveBeenCalled();
   });
 });
