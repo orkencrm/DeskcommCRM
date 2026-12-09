@@ -45,6 +45,12 @@ vi.mock("@/lib/leads/nascimento-do-lead", () => ({
 vi.mock("@/lib/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+// A etiqueta e a elegibilidade de anúncio têm o próprio arquivo de teste
+// (`lib/ai/elegibilidade/anuncio.test.ts`); elas leem a mensagem pelo id.
+vi.mock("@/lib/ai/elegibilidade/anuncio", () => ({
+  autorizarQuemVeioDeAnuncio: vi.fn(async () => {}),
+  etiquetarQuemVeioDeAnuncio: vi.fn(async () => {}),
+}));
 // A inferência pelo horário tem o próprio arquivo de teste
 // (`tests/unit/origem-por-horario.test.ts`); aqui só importa QUANDO ela é chamada.
 const casarOrigemPorHorario = vi.fn(async (..._a: unknown[]) => {

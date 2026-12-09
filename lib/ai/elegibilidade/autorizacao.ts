@@ -18,6 +18,7 @@ import { logger } from "@/lib/logger";
 export type MotivoDeAutorizacao =
   | `respondi:${string}`
   | `campanha:${string}`
+  | `anuncio:${string}`
   | `automacao:${string}`
   | "retomada_manual";
 
