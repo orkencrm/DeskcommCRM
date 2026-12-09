@@ -35,8 +35,15 @@ import {
   type DecisaoDoPublico,
   type PublicoDoAgente,
 } from './publico-do-gatilho';
+import { lerPrimeiraMensagem, type PrimeiraMensagem } from './primeira-mensagem';
 
 export interface PublishedAgentConfig {
+  /**
+   * A primeira mensagem do agente (Resposta rápida que sai antes da IA, em
+   * conversa nova) — `trigger_config.primeira_mensagem`. `null`/ausente = sem o
+   * recurso. Ver `primeira-mensagem.ts`.
+   */
+  primeiraMensagem?: PrimeiraMensagem | null;
   operationMode?: 'automatic' | 'assisted';
   pausedAt?: string | null;
   operationRevision?: string;
@@ -435,6 +442,7 @@ function mapAgentConfigRow(r: Row): PublishedAgentConfig {
     // Mesma leitura defensiva da linha acima: regex torta/valor vazio ⇒ `null`
     // (sem filtro ⇒ entra em tudo), nunca uma mordaça acidental (#2679).
     filtroDePalavraChave: lerFiltroDePalavraChave(r.trigger_config),
+    primeiraMensagem: lerPrimeiraMensagem(r.trigger_config),
     versionCreatedBy: r.version_created_by,
     agentCreatedBy: r.agent_created_by,
     // `?? false`: mesma direção segura de `operatorEnabled` — gasto novo nasce

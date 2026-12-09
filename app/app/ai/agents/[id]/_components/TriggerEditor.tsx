@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useT } from "@/hooks/i18n/useT";
+import { PrimeiraMensagemDoAgente, type PrimeiraMensagemValue } from "./PrimeiraMensagemDoAgente";
 import { ORIGEM_AGENDA_DO_CELULAR } from "@/lib/leads/origem-do-contato";
 import { FUSO_PADRAO } from "@/lib/tempo/fusos";
 
@@ -65,6 +66,8 @@ export interface TriggerValue {
   concurrency: "one_per_conversation" | "one_per_contact";
   /** Retomar ao devolver — ausente = desligado (o padrão). */
   resume_on_handback?: boolean;
+  /** Primeira mensagem do agente — ausente = desligada. */
+  primeira_mensagem?: PrimeiraMensagemValue;
 }
 
 interface Props {
@@ -515,6 +518,12 @@ export function TriggerEditor({ value, onChange, disabled, organizationTimezone,
           )}
         </p>
       </div>
+
+      <PrimeiraMensagemDoAgente
+        value={value.primeira_mensagem}
+        onChange={(primeira_mensagem) => onChange({ ...value, primeira_mensagem })}
+        disabled={disabled}
+      />
 
       <div className="space-y-1">
         <Label>{t("Quantos atendimentos ao mesmo tempo")}</Label>

@@ -1895,6 +1895,13 @@ async function sendFixedOutbound(
   variacoes?: readonly string[],
   /** #5277 — ver `PassoSemIa.textoAntesDoAudio`. */
   textoAntesDoAudio = false,
+  /**
+   * Primeira mensagem do agente: quem chama NÃO é um job de follow-up, então
+   * reagendar o job (`rescheduleReentry` copia o payload dele) criaria um retorno
+   * que ninguém pediu. Com a janela anti-ban fechada o envio é pulado, e o turno
+   * segue como sempre seguiu.
+   */
+  semReagendar = false,
 ): Promise<EnvioFixoDesfecho> {
   const { tenantId, leadId, channelSessionId, conversationId } = target;
   const runLog = withFields(deps.log, { job_id: job.id, tenant_id: tenantId, lead_id: leadId });
@@ -2111,6 +2118,10 @@ async function sendFixedOutbound(
 
   if (chain.status === 'vetoed') {
     if (chain.code === 'outside_window' && chain.nextAllowedAt !== undefined) {
+      if (semReagendar) {
+        runLog.info('envio fixo pulado — janela anti-ban fechada e o chamador não reagenda', { code: chain.code });
+        return { kind: 'skipped' };
+      }
       await rescheduleReentry(pool, {
         tenantId,
         leadId,
@@ -2310,4 +2321,55 @@ async function rescheduleReentry(
     payload: { ...input.payload, reschedule_of: input.jobId },
     staggerWindowMs: 0,
   });
+}
+
+/**
+ * A PRIMEIRA MENSAGEM DO AGENTE (`agent/primeira-mensagem.ts`): envia a Resposta
+ * rápida escolhida (texto, imagem e/ou áudio) pelo MESMO caminho dos passos de
+ * fluxo — cadeia de guardrails, anti-ban, bolhas e mídia assinada no envio.
+ *
+ * Devolve `sent` quando saiu, `skipped` quando a cadeia vetou (opt-out, janela,
+ * handoff…) e `recusado` quando a CONFIGURAÇÃO não pode sair (resposta apagada,
+ * arquivo sumido) — nos dois últimos o turno segue como se o recurso não
+ * existisse, e a IA fala. Nunca lança por configuração.
+ */
+export async function enviarPrimeiraMensagem(
+  deps: InboundTurnDeps,
+  job: JobRow,
+  pool: pg.Pool,
+  ctx: { workerId: string },
+  clock: () => Date,
+  target: { tenantId: string; leadId: string; channelSessionId: string; conversationId: string },
+  templateId: string,
+): Promise<{ resultado: 'sent' | 'skipped' | 'recusado'; motivo?: string }> {
+  let passo: PassoSemIa | null;
+  try {
+    passo = await resolveFlowSendBody(
+      pool,
+      target.tenantId,
+      target.channelSessionId,
+      target.leadId,
+      {
+        fixedBody: undefined,
+        fixedVariacoes: undefined,
+        fixedMediaUrl: undefined,
+        fixedMediaStoragePath: undefined,
+        templateId,
+        templateValues: undefined,
+        voltaIndex: undefined,
+        voltaTotal: undefined,
+      },
+      deps.assinadorDeMidiaDaResposta ?? assinadorDoStorage,
+    );
+  } catch (err) {
+    return { resultado: 'recusado', motivo: (err instanceof Error ? err.message : String(err)).slice(0, 200) };
+  }
+  if (passo === null) return { resultado: 'recusado', motivo: 'a Resposta rápida da primeira mensagem não existe mais' };
+  if (passo.tipo === 'recusado') return { resultado: 'recusado', motivo: passo.motivo };
+  if (passo.tipo !== 'texto') return { resultado: 'recusado', motivo: 'a primeira mensagem precisa ser uma Resposta rápida, não um modelo aprovado' };
+  const desfecho = await sendFixedOutbound(
+    deps, job, pool, ctx, clock, target, passo.body, false, undefined,
+    passo.midias, undefined, passo.textoAntesDoAudio ?? false, true,
+  );
+  return { resultado: desfecho.kind === 'sent' ? 'sent' : 'skipped' };
 }

@@ -248,6 +248,7 @@ import { moduloLigadoComMemo } from '@/lib/instalacao/modulos';
 import { msAteAJanelaAbrir, msAteAJanelaAbrirPulandoFeriado } from './janela-de-atendimento';
 import { turnoDisparaNasMensagens } from './palavra-chave-do-gatilho';
 import { agenteJaRespondeuNoAtendimento } from './agente-ja-respondeu';
+import { blocoDaPrimeiraMensagem, retornoDoResumo } from './primeira-mensagem';
 import { enviaAvisoForaDoHorario, portasDeProducao } from './aviso-fora-do-horario';
 import { enviarComSaidaConfiguravel } from "@/lib/prospecting/saida-configuravel";
 import { eTetoDoDia, janelaDeEnvioAberta, proximaAberturaDaJanela } from '../pacing/engine';
@@ -3751,7 +3752,14 @@ async function executarTurnoDoAgente(
         return loadPlaybook(
           pool,
           tenantId,
-          agentConfig !== null ? { agentLayer: agentConfig.systemPrompt + prospectingContext } : undefined,
+          agentConfig !== null
+            ? {
+                agentLayer:
+                  agentConfig.systemPrompt +
+                  prospectingContext +
+                  blocoDaPrimeiraMensagem(agentConfig.primeiraMensagem ?? null),
+              }
+            : undefined,
         );
       })(),
       // Skills situacionais (F3-09): índice (name+description) SEMPRE residente — vai junto do
@@ -4346,6 +4354,74 @@ async function executarTurnoDoAgente(
         espera_ms: esperaMs,
       });
       throw new JobSettledError('intervalo mínimo entre respostas — job reagendado');
+    }
+  }
+
+  // A PRIMEIRA MENSAGEM DO AGENTE (`primeira-mensagem.ts`). Em conversa NOVA — nenhuma
+  // fala nossa ainda, de ninguém — a Resposta rápida escolhida (em geral um áudio de
+  // boas-vindas) sai ANTES de a IA falar, e o turno termina: a IA espera o cliente
+  // responder e só então conversa. Entra DEPOIS de tudo que silencia o turno (handoff,
+  // pausa, horário, intervalo) e nunca para contato bloqueado. Se o envio não sai
+  // (cadeia vetou, Resposta rápida apagada), o turno SEGUE como sempre seguiu — o
+  // recurso nunca cala quem escreveu. Opcional: sem a chave, nenhuma consulta.
+  const primeiraMensagem = agentConfig?.primeiraMensagem ?? null;
+  if (
+    primeiraMensagem !== null &&
+    !preview &&
+    liveJob().kind === 'inbound_turn' &&
+    !optedOutThisTurn
+  ) {
+    const { rows: faladas } = await pool.query(
+      `select 1 from messages
+        where organization_id = $1 and conversation_id = $2
+          and direction = 'outbound' and status <> 'failed'
+        limit 1`,
+      [tenantId, input.conversationId],
+    );
+    if (faladas.length === 0) {
+      const { enviarPrimeiraMensagem } = await import('./followup-turn');
+      const envio = await enviarPrimeiraMensagem(
+        deps,
+        liveJob(),
+        pool,
+        ctx,
+        clock,
+        {
+          tenantId,
+          leadId,
+          channelSessionId: input.channelSessionId,
+          conversationId: input.conversationId,
+        },
+        primeiraMensagem.templateId,
+      );
+      if (envio.resultado === 'sent') {
+        runLog.info('primeira mensagem enviada — a IA espera o cliente responder', {
+          agent_id: agentConfig?.agentId,
+          template_id: primeiraMensagem.templateId,
+        });
+        if (primeiraMensagem.reenviarResumo && deps.knobs.followup !== undefined) {
+          try {
+            const agendado = await applyScheduleFollowup(
+              pool,
+              { clock, knobs: deps.knobs.followup },
+              { tenantId, leadId, agentId: agentConfig?.agentId ?? null },
+              retornoDoResumo(primeiraMensagem, clock()),
+            );
+            if (!agendado.ok) {
+              runLog.warn('resumo da primeira mensagem não agendado', { codigo: agendado.error.code });
+            }
+          } catch (err) {
+            runLog.warn('resumo da primeira mensagem não agendado — o áudio já saiu', {
+              error: (err instanceof Error ? err.message : String(err)).slice(0, 160),
+            });
+          }
+        }
+        return;
+      }
+      runLog.warn('primeira mensagem não saiu — o turno segue com a IA', {
+        resultado: envio.resultado,
+        motivo: envio.motivo ?? null,
+      });
     }
   }
 

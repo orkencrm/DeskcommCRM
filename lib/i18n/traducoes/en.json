@@ -15269,5 +15269,18 @@
   "Mover os negócios e excluir": "Move the deals and delete",
   "A coluna não volta pela tela. O histórico dos negócios continua guardado.": "The column can't be brought back from the screen. Deal history is kept.",
   "Crie outra etapa antes de excluir esta coluna.": "Create another stage before deleting this column.",
-  "O assistente usa esta etapa. Depois, escolha outra em Configurações › Funis.": "The assistant uses this stage. Afterwards, pick another in Settings › Pipelines."
+  "O assistente usa esta etapa. Depois, escolha outra em Configurações › Funis.": "The assistant uses this stage. Afterwards, pick another in Settings › Pipelines.",
+  "Enviar uma mensagem pronta antes da IA falar": "Send a ready-made message before the AI speaks",
+  "Em conversa nova, o cliente recebe primeiro a Resposta rápida que você escolher (um áudio de boas-vindas, por exemplo). Depois a IA espera o cliente responder e só então conversa.": "In a new conversation, the customer first receives the Quick reply you choose (a welcome audio, for example). Then the AI waits for the customer to answer and only then chats.",
+  "Qual Resposta rápida enviar": "Which Quick reply to send",
+  "Escolha uma Resposta rápida": "Choose a Quick reply",
+  "Sem escolher a Resposta rápida, a primeira mensagem não é enviada.": "Without choosing the Quick reply, the first message is not sent.",
+  "O que essa mensagem diz": "What this message says",
+  "Escreva, com suas palavras, o que o áudio fala.": "Write, in your own words, what the audio says.",
+  "A IA lê isso para saber o que o cliente já ouviu e não repetir.": "The AI reads this to know what the customer already heard and not repeat it.",
+  "Se o cliente não responder, mandar um resumo em texto": "If the customer does not answer, send a text summary",
+  "Esperar": "Wait",
+  "Minutos de espera": "Minutes to wait",
+  "minutos (de 15 a 2880)": "minutes (15 to 2880)",
+  "Escreva o que a mensagem diz acima: sem isso, não há o que resumir.": "Write what the message says above: without it, there is nothing to summarize."
 }
