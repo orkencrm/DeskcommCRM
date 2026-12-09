@@ -4404,7 +4404,12 @@ async function executarTurnoDoAgente(
             const agendado = await applyScheduleFollowup(
               pool,
               { clock, knobs: deps.knobs.followup },
-              { tenantId, leadId, agentId: agentConfig?.agentId ?? null },
+              {
+                tenantId,
+                leadId,
+                agentId: agentConfig?.agentId ?? null,
+                pipelineIds: agentConfig?.pipelineIds ?? null,
+              },
               retornoDoResumo(primeiraMensagem, clock()),
             );
             if (!agendado.ok) {
