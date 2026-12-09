@@ -731,7 +731,7 @@ function ValorDoNegocio({
   const t = useT();
   return (
     <div className="space-y-1" data-testid="inbox-valor-do-negocio">
-      <span className="block text-xs font-medium text-text">{t("Vendas")}</span>
+      <span className="block text-xs font-medium text-text" data-testid="inbox-vendas">{t("Vendas")}</span>
       <VendasDoNegocio
         leadId={lead.id}
         titulo={lead.title}
