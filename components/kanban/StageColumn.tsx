@@ -1,14 +1,8 @@
 "use client";
 import { Droppable } from "@hello-pangea/dnd";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { useT } from "@/hooks/i18n/useT";
-import { DotsThree } from "@/lib/ui/icons";
+import { Trash } from "@/lib/ui/icons";
 import { cn } from "@/lib/utils";
 import type { Lead } from "@/lib/types/leads";
 import type { Stage } from "@/lib/kanban/types";
@@ -49,7 +43,7 @@ interface StageColumnProps {
   /** `manager`+ — mesmo corte de papel da rota que renomeia a etapa. */
   podeRenomear?: boolean;
   onRenomear?: (nome: string) => void;
-  /** "Excluir coluna" no menu do cabeçalho; ausente = sem menu. */
+  /** "Excluir coluna", oferecido quando o quadradinho da coluna está marcado; ausente = sem a opção. */
   onExcluir?: () => void;
   /**
    * Cards que aparecem mesmo além do corte de ganho/perda (#4788): o último
@@ -150,6 +144,11 @@ export function StageColumn({
   const idsVisiveis = useMemo(() => leads.map((l) => l.id), [leads]);
   const selecionadosAqui = idsVisiveis.filter((id) => selectedLeadIds?.has(id)).length;
   const todosSelecionados = idsVisiveis.length > 0 && selecionadosAqui === idsVisiveis.length;
+  // Coluna vazia não tem card para selecionar, mas o quadradinho dela ainda
+  // marca a COLUNA — é o que libera "Excluir coluna".
+  const vazia = idsVisiveis.length === 0;
+  const [marcadaVazia, setMarcadaVazia] = useState(false);
+  const colunaMarcada = vazia ? marcadaVazia : todosSelecionados;
 
   // Ganho e perda desenham 50 por vez (#4788); o contador, os totais e
   // "selecionar a etapa" acima seguem com todos (`lib/kanban/limite-da-coluna.ts`).
@@ -193,6 +192,10 @@ export function StageColumn({
   );
 
   const alternarEtapa = () => {
+    if (vazia) {
+      setMarcadaVazia((v) => !v);
+      return;
+    }
     ancora.current = null;
     onSelectMany?.(idsVisiveis, !todosSelecionados);
   };
@@ -250,11 +253,11 @@ export function StageColumn({
             {!somenteLeitura && (
               <input
                 type="checkbox"
-                checked={todosSelecionados}
+                checked={colunaMarcada}
                 ref={(el) => {
                   if (el) el.indeterminate = selecionadosAqui > 0 && !todosSelecionados;
                 }}
-                disabled={idsVisiveis.length === 0}
+                disabled={vazia && !onExcluir}
                 onChange={alternarEtapa}
                 aria-label={
                   todosSelecionados
@@ -269,7 +272,7 @@ export function StageColumn({
                   // hover nunca acontece, e "selecionar a etapa inteira" é o gesto
                   // que faz a ação em lote valer a pena. Sem ele, mover trinta
                   // cards no celular eram trinta arrastes.
-                  selecionadosAqui > 0
+                  selecionadosAqui > 0 || marcadaVazia
                     ? "opacity-100"
                     : "opacity-0 group-hover/etapa:opacity-100 pointer-coarse:opacity-100",
                 )}
@@ -296,20 +299,21 @@ export function StageColumn({
             <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium text-text-muted tabular-nums">
               {selecionadosAqui > 0 ? `${selecionadosAqui}/${leads.length}` : leads.length}
             </span>
-            {onExcluir && (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  aria-label={`${t("Opções da coluna")} ${stage.name}`}
-                  className="shrink-0 rounded-sm p-0.5 text-text-muted hover:bg-surface hover:text-text"
-                >
-                  <DotsThree size={16} weight="bold" aria-hidden />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={onExcluir}>{t("Excluir coluna")}</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
           </div>
+
+          {onExcluir && colunaMarcada && (
+            <div className="border-b border-border px-3 py-1.5">
+              <button
+                type="button"
+                onClick={onExcluir}
+                data-testid="excluir-coluna"
+                className="flex items-center gap-1.5 rounded-sm px-1 py-0.5 text-xs font-medium text-destructive hover:bg-surface"
+              >
+                <Trash size={14} aria-hidden />
+                {t("Excluir coluna")}
+              </button>
+            </div>
+          )}
 
           {temTotal && (
             <div

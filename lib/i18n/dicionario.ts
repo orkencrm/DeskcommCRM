@@ -9906,7 +9906,6 @@ export const DICIONARIO: Traducoes = {
   "estão nesta etapa. Para onde eles vão?": { es: "están en esta etapa. ¿Adónde van?" },
   "Para onde vão os negócios de": { es: "Adónde van los negocios de" },
   "Excluir coluna": { es: "Eliminar columna" },
-  "Opções da coluna": { es: "Opciones de la columna" },
   "Mover os negócios e excluir": { es: "Mover los negocios y eliminar" },
   "A coluna não volta pela tela. O histórico dos negócios continua guardado.": { es: "La columna no vuelve desde la pantalla. El historial de los negocios se conserva." },
   "Crie outra etapa antes de excluir esta coluna.": { es: "Cree otra etapa antes de eliminar esta columna." },
