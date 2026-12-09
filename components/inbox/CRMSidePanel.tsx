@@ -741,30 +741,6 @@ function ValorDoNegocio({
         compacto
       />
     </div>
-  ) : (
-    <div className="space-y-0.5">
-      <span className="block text-xs font-medium text-text">{t("Valor previsto")}</span>
-      <p className="text-xs text-muted-foreground" data-testid="inbox-valor-somente-leitura">
-        {formatMoney(lead.value_cents, lead.currency)}
-      </p>
-    </div>
-  );
-
-  return (
-    <div className="space-y-3" data-testid="inbox-valor-do-negocio">
-      {previsto}
-      <div className="space-y-1" data-testid="inbox-vendas">
-        <span className="block text-xs font-medium text-text">{t("Vendas")}</span>
-        <VendasDoNegocio
-          leadId={lead.id}
-          titulo={lead.title}
-          moeda={moeda.toUpperCase()}
-          somenteLeitura={!podeEditar}
-          aoMudar={onSalvo}
-          compacto
-        />
-      </div>
-    </div>
   );
 }
 
