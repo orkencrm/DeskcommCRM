@@ -37,7 +37,8 @@ async function anuncioDaEntrada(admin: SupabaseClient, entrada: Entrada) {
 }
 
 /**
- * Grava "Meta_ads" (ou "Google_ads") no CONTATO, em qualquer canal. O card do
+ * Grava "meta_ads" (ou "google_ads") no CONTATO, em qualquer canal — em
+ * minúsculas, como o resto das etiquetas de contato (`normalizarTag`). O card do
  * funil já nasce com essa etiqueta, mas a lista do Inbox só mostra as do contato
  * e as da conversa.
  */
@@ -57,7 +58,7 @@ export async function etiquetarQuemVeioDeAnuncio(
     const { error } = await admin.rpc("fn_contato_adicionar_etiquetas", {
       p_org: entrada.organizationId,
       p_contato: entrada.contactId,
-      p_etiquetas: [contato?.source === "google_ads" ? "Google_ads" : "Meta_ads"],
+      p_etiquetas: [contato?.source === "google_ads" ? "google_ads" : "meta_ads"],
     });
     if (error) throw new Error(error.message);
   } catch (err) {

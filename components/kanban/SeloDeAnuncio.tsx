@@ -5,10 +5,10 @@
  */
 import { ChipDeEtiqueta } from "@/components/tags/ChipDeEtiqueta";
 
-const DE_ANUNCIO = ["Meta_ads", "Google_ads"];
+const DE_ANUNCIO = ["meta_ads", "google_ads"];
 
 export function SeloDeAnuncio({ tags }: { tags: string[] }) {
-  const tag = tags.find((t) => DE_ANUNCIO.includes(t));
+  const tag = tags.find((t) => DE_ANUNCIO.includes(t.toLowerCase()));
   if (!tag) return null;
   return (
     <ChipDeEtiqueta

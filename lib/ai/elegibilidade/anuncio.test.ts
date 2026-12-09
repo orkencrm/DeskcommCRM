@@ -74,7 +74,7 @@ describe("etiquetarQuemVeioDeAnuncio", () => {
     expect(rpc).toHaveBeenCalledWith("fn_contato_adicionar_etiquetas", {
       p_org: "org",
       p_contato: "contato",
-      p_etiquetas: ["Meta_ads"],
+      p_etiquetas: ["meta_ads"],
     });
   });
 
