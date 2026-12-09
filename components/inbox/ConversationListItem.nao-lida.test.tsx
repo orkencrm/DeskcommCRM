@@ -37,6 +37,21 @@ describe("ConversationListItem — botão direito", () => {
     expect(marcar).toHaveBeenCalledWith(id, false);
   });
 
+  it("no dedo, segurar a linha continua sendo a seleção e não abre o menu", () => {
+    const { container } = render(
+      <ConversationListItem
+        conversation={conversaDeExemplo.conversation}
+        {...conversaDeExemplo.props}
+        onMarcarLeitura={vi.fn()}
+        onToqueLongo={vi.fn()}
+      />,
+    );
+    const linha = container.querySelector("[data-conversation-id]") as HTMLElement;
+    fireEvent.pointerDown(linha, { pointerType: "touch" });
+    fireEvent.contextMenu(linha);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("sem permissão de agir, o menu do navegador segue como era", () => {
     const { deixouOMenuDoNavegador } = abrirMenu(0);
     expect(deixouOMenuDoNavegador).toBe(true);
