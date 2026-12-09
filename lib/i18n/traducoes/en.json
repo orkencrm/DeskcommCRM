@@ -10119,5 +10119,10 @@
   "Recarregue o saldo na conta do provedor.": "Top up the balance in the provider account.",
   "Avise quem administra o CRM.": "Let your CRM admin know.",
   "Ver provedores de IA": "View AI providers",
-  "Não foi possível consultar o saldo da IA.": "Could not check the AI balance."
+  "Não foi possível consultar o saldo da IA.": "Could not check the AI balance.",
+  "Excluir coluna": "Delete column",
+  "Mover os negócios e excluir": "Move the deals and delete",
+  "A coluna não volta pela tela. O histórico dos negócios continua guardado.": "The column can't be brought back from the screen. Deal history is kept.",
+  "Crie outra etapa antes de excluir esta coluna.": "Create another stage before deleting this column.",
+  "O assistente usa esta etapa. Depois, escolha outra em Configurações › Funis.": "The assistant uses this stage. Afterwards, pick another in Settings › Pipelines."
 }

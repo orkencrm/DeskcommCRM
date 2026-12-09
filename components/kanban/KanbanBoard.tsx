@@ -21,6 +21,7 @@ import { decideMotivoDaPerda } from "@/lib/leads/motivo-da-perda";
 import type { Lead } from "@/lib/types/leads";
 import type { BoardData, Pipeline, Stage } from "@/lib/kanban/types";
 import { StageColumn } from "./StageColumn";
+import { useExcluirColuna } from "./ExcluirColuna";
 import { LeadDossier } from "./LeadDossier";
 import { RetomarComoNovoNegocioDialog } from "./RetomarComoNovoNegocioDialog";
 import { atalhosDoFunil } from "@/lib/leads/atalhos-do-card";
@@ -232,6 +233,7 @@ export function KanbanBoard({
     () => ordenarEtapasDoFunil(data?.stages ?? []).filter((e) => !e.is_archived),
     [data?.stages],
   );
+  const excluirColuna = useExcluirColuna(pipelineId, etapasDoQuadro);
   const isLoading = useExternal ? false : queryResult.isLoading;
   const isError = useExternal ? false : queryResult.isError;
   const error = useExternal ? null : queryResult.error;
@@ -455,6 +457,8 @@ export function KanbanBoard({
               onMoverPara={aoMoverPelaLista}
               podeRenomear={podeRenomearEtapa}
               onRenomear={(nome) => renameStage.mutate({ stageId: stage.id, name: nome })}
+              // Mesmo corte de papel do renomear: a rota de arquivar também é `manager`+.
+              onExcluir={podeRenomearEtapa ? () => excluirColuna.pedir(stage) : undefined}
               soltoId={soltoId}
               abertoId={dossieId}
               denso={denso}
@@ -464,6 +468,7 @@ export function KanbanBoard({
           ))}
         </div>
       </div>
+      {excluirColuna.janela}
       {leadDoDossie && (
         <LeadDossier
           open
