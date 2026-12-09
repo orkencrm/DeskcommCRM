@@ -46,8 +46,6 @@ const PADRAO: PrimeiraMensagemValue = {
 export function PrimeiraMensagemDoAgente({ value, onChange, disabled }: Props) {
   const t = useT();
   const v = { ...PADRAO, ...(value ?? {}) };
-  const modelos = useMessageTemplates();
-  const lista = modelos.data ?? [];
   const mudar = (parcial: Partial<PrimeiraMensagemValue>) => onChange({ ...v, ...parcial });
 
   return (
@@ -69,30 +67,11 @@ export function PrimeiraMensagemDoAgente({ value, onChange, disabled }: Props) {
 
       {v.ativa && (
         <div className="space-y-3 pt-1">
-          <div className="space-y-1">
-            <Label>{t("Qual Resposta rápida enviar")}</Label>
-            <Select
-              value={v.template_id ?? ""}
-              onValueChange={(id) => mudar({ template_id: id })}
-              disabled={disabled}
-            >
-              <SelectTrigger data-testid="primeira-mensagem-resposta">
-                <SelectValue placeholder={t("Escolha uma Resposta rápida")} />
-              </SelectTrigger>
-              <SelectContent>
-                {lista.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>
-                    {m.title}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {v.template_id == null && (
-              <p className="text-xs text-destructive">
-                {t("Sem escolher a Resposta rápida, a primeira mensagem não é enviada.")}
-              </p>
-            )}
-          </div>
+          <EscolhaDaResposta
+            valor={v.template_id ?? null}
+            onEscolher={(id) => mudar({ template_id: id })}
+            disabled={disabled}
+          />
 
           <div className="space-y-1">
             <Label htmlFor="primeira_mensagem_resumo">{t("O que essa mensagem diz")}</Label>
@@ -145,6 +124,47 @@ export function PrimeiraMensagemDoAgente({ value, onChange, disabled }: Props) {
             )}
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * O seletor mora num componente à parte, montado só com o recurso ligado: a
+ * lista de Respostas rápidas é uma consulta ao servidor, e quem não usa a
+ * primeira mensagem não deve pagá-la (nem a tela do agente depender dela).
+ */
+function EscolhaDaResposta({
+  valor,
+  onEscolher,
+  disabled,
+}: {
+  valor: string | null;
+  onEscolher: (id: string) => void;
+  disabled?: boolean;
+}) {
+  const t = useT();
+  const modelos = useMessageTemplates();
+  const lista = modelos.data ?? [];
+  return (
+    <div className="space-y-1">
+      <Label>{t("Qual Resposta rápida enviar")}</Label>
+      <Select value={valor ?? ""} onValueChange={onEscolher} disabled={disabled}>
+        <SelectTrigger data-testid="primeira-mensagem-resposta">
+          <SelectValue placeholder={t("Escolha uma Resposta rápida")} />
+        </SelectTrigger>
+        <SelectContent>
+          {lista.map((m) => (
+            <SelectItem key={m.id} value={m.id}>
+              {m.title}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {valor == null && (
+        <p className="text-xs text-destructive">
+          {t("Sem escolher a Resposta rápida, a primeira mensagem não é enviada.")}
+        </p>
       )}
     </div>
   );
