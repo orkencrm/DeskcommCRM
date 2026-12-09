@@ -1,7 +1,14 @@
 "use client";
 import { Droppable } from "@hello-pangea/dnd";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useT } from "@/hooks/i18n/useT";
+import { DotsThree } from "@/lib/ui/icons";
 import { cn } from "@/lib/utils";
 import type { Lead } from "@/lib/types/leads";
 import type { Stage } from "@/lib/kanban/types";
@@ -42,6 +49,8 @@ interface StageColumnProps {
   /** `manager`+ — mesmo corte de papel da rota que renomeia a etapa. */
   podeRenomear?: boolean;
   onRenomear?: (nome: string) => void;
+  /** "Excluir coluna" no menu do cabeçalho; ausente = sem menu. */
+  onExcluir?: () => void;
   /**
    * Cards que aparecem mesmo além do corte de ganho/perda (#4788): o último
    * solto pelo arraste e o do dossiê aberto (`?lead=`). Ver
@@ -80,6 +89,7 @@ export function StageColumn({
   onMoverPara,
   podeRenomear = false,
   onRenomear,
+  onExcluir,
   soltoId = null,
   abertoId = null,
   denso = false,
@@ -286,6 +296,19 @@ export function StageColumn({
             <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium text-text-muted tabular-nums">
               {selecionadosAqui > 0 ? `${selecionadosAqui}/${leads.length}` : leads.length}
             </span>
+            {onExcluir && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  aria-label={`${t("Opções da coluna")} ${stage.name}`}
+                  className="shrink-0 rounded-sm p-0.5 text-text-muted hover:bg-surface hover:text-text"
+                >
+                  <DotsThree size={16} weight="bold" aria-hidden />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={onExcluir}>{t("Excluir coluna")}</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
 
           {temTotal && (

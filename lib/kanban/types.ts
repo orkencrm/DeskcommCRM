@@ -40,6 +40,8 @@ export interface Stage {
    * `is_won`/`is_lost` valem 100 e 0 na regra (`lib/leads/previsao.ts`).
    */
   win_probability?: number | null;
+  /** Passo do assistente que leva o card a esta etapa; `null` = nenhum. */
+  agent_stage_hint?: string | null;
 }
 
 export interface BoardData {

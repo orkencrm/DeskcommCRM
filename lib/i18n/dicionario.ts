@@ -9905,6 +9905,12 @@ export const DICIONARIO: Traducoes = {
   "está nesta etapa. Para onde ele vai?": { es: "está en esta etapa. ¿Adónde va?" },
   "estão nesta etapa. Para onde eles vão?": { es: "están en esta etapa. ¿Adónde van?" },
   "Para onde vão os negócios de": { es: "Adónde van los negocios de" },
+  "Excluir coluna": { es: "Eliminar columna" },
+  "Opções da coluna": { es: "Opciones de la columna" },
+  "Mover os negócios e excluir": { es: "Mover los negocios y eliminar" },
+  "A coluna não volta pela tela. O histórico dos negócios continua guardado.": { es: "La columna no vuelve desde la pantalla. El historial de los negocios se conserva." },
+  "Crie outra etapa antes de excluir esta coluna.": { es: "Cree otra etapa antes de eliminar esta columna." },
+  "O assistente usa esta etapa. Depois, escolha outra em Configurações › Funis.": { es: "El asistente usa esta etapa. Después, elija otra en Configuración › Embudos." },
   "Esta etapa é a que o assistente usa para": { es: "Esta es la etapa que el asistente usa para" },
   "Arquivando, ele para de mover o card nesse passo até você escolher outra etapa em": {
     es: "Al archivar, deja de mover la tarjeta en ese paso hasta que elijas otra etapa en",
