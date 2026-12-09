@@ -95,6 +95,20 @@ const triggerConfigSchema = z
     // de propósito: versão antiga sem o campo lê como desligado, e salvar uma
     // versão não grava a chave em quem nunca mexeu.
     resume_on_handback: z.boolean().optional(),
+    // PRIMEIRA MENSAGEM do agente: uma Resposta rápida (em geral um áudio de
+    // boas-vindas) que sai antes da IA em conversa nova. Opcional e sem default:
+    // versão antiga lê como desligado. A leitura do motor é
+    // `lib/agent-engine/agent/primeira-mensagem.ts`.
+    primeira_mensagem: z
+      .object({
+        ativa: z.boolean(),
+        template_id: z.string().uuid().nullable().optional(),
+        resumo_do_audio: z.string().max(2000).default(""),
+        reenviar_resumo: z.boolean().default(false),
+        reenviar_apos_minutos: z.number().int().min(15).max(2880).default(120),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

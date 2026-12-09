@@ -6226,5 +6226,18 @@
   "Mover os negócios e excluir": "移动商机并删除",
   "A coluna não volta pela tela. O histórico dos negócios continua guardado.": "该列无法在界面中恢复。商机历史会保留。",
   "Crie outra etapa antes de excluir esta coluna.": "删除此列前请先创建另一个阶段。",
-  "O assistente usa esta etapa. Depois, escolha outra em Configurações › Funis.": "助手正在使用此阶段。之后请在 设置 › 漏斗 中另选一个。"
+  "O assistente usa esta etapa. Depois, escolha outra em Configurações › Funis.": "助手正在使用此阶段。之后请在 设置 › 漏斗 中另选一个。",
+  "Enviar uma mensagem pronta antes da IA falar": "在 AI 说话之前发送一条现成的消息",
+  "Em conversa nova, o cliente recebe primeiro a Resposta rápida que você escolher (um áudio de boas-vindas, por exemplo). Depois a IA espera o cliente responder e só então conversa.": "在新对话中，客户会先收到您选择的快捷回复（例如欢迎语音）。然后 AI 等待客户回复，之后才开始对话。",
+  "Qual Resposta rápida enviar": "发送哪条快捷回复",
+  "Escolha uma Resposta rápida": "选择一条快捷回复",
+  "Sem escolher a Resposta rápida, a primeira mensagem não é enviada.": "未选择快捷回复时，不会发送第一条消息。",
+  "O que essa mensagem diz": "这条消息的内容",
+  "Escreva, com suas palavras, o que o áudio fala.": "用您自己的话写下音频说了什么。",
+  "A IA lê isso para saber o que o cliente já ouviu e não repetir.": "AI 会读取这段内容，了解客户已经听到了什么，避免重复。",
+  "Se o cliente não responder, mandar um resumo em texto": "如果客户没有回复，发送文字摘要",
+  "Esperar": "等待",
+  "Minutos de espera": "等待分钟数",
+  "minutos (de 15 a 2880)": "分钟（15 到 2880）",
+  "Escreva o que a mensagem diz acima: sem isso, não há o que resumir.": "请在上方写下消息的内容：否则没有可总结的内容。"
 }
