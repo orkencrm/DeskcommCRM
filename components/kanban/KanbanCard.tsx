@@ -18,6 +18,7 @@ import { ContatoNoCard } from "./ContatoNoCard";
 import { ArquivosNoCard } from "./ArquivosNoCard";
 import { TarefasNoCard } from "./TarefasNoCard";
 import { FotoDoContato } from "./FotoDoContato";
+import { SeloDeAnuncio } from "./SeloDeAnuncio";
 
 /** Os dois gestos de seleção que o card sabe relatar. */
 export type GestoDeSelecao = "alterna" | "intervalo";
@@ -338,6 +339,7 @@ export const KanbanCard = memo(function KanbanCard({
               </span>
             )}
             {!value && !recorrente && "—"}
+            <SeloDeAnuncio tags={card.tags} />
           </p>
 
           {/* ③ a linha do agente — um slot, três estados, nunca três blocos. */}
