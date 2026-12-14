@@ -50,7 +50,10 @@ export function SeletorDePeriodo({
   periodo,
   tz,
   aoMudar,
+  desde,
 }: {
+  /** O dia da primeira venda — liga o atalho "Todos os meses". */
+  desde?: string;
   periodo: Periodo;
   tz: string;
   aoMudar: (p: Periodo) => void;
@@ -69,7 +72,7 @@ export function SeletorDePeriodo({
     mes: t("Este mês"),
     mes_passado: t("Mês passado"),
   };
-  const atalhoAtivo = atalhoDoPeriodo(periodo, new Date(), tz);
+  const atalhoAtivo = periodo.todos ? null : atalhoDoPeriodo(periodo, new Date(), tz);
 
   const nomeDoMes = useMemo(
     () => new Intl.DateTimeFormat(tagDeIdioma, { month: "long", year: "numeric", timeZone: "UTC" }),
@@ -138,6 +141,20 @@ export function SeletorDePeriodo({
               {rotuloDoAtalho[atalho]}
             </button>
           ))}
+          {desde !== undefined && (
+            <button
+              type="button"
+              data-testid="atalho-todos"
+              aria-pressed={periodo.todos === true}
+              onClick={() => aplicar({ de: desde, ate: periodoDoAtalho("hoje", new Date(), tz).ate, todos: true })}
+              className={cn(
+                "rounded-md px-3 py-1.5 text-left text-sm whitespace-nowrap transition-colors",
+                periodo.todos ? "bg-accent text-accent-foreground" : "hover:bg-surface-elevated",
+              )}
+            >
+              {t("Todos os meses")}
+            </button>
+          )}
         </div>
         <div className="flex flex-col gap-2" data-testid="calendario-do-periodo">
           <div className="flex items-center justify-between">

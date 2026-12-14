@@ -61,7 +61,19 @@ function Cartao({ titulo, valor, detalhe, testId }: { titulo: string; valor: Rea
   );
 }
 
-export function PainelDeVendas({ periodoInicial, tz }: { periodoInicial: Periodo; tz: string }) {
+export function PainelDeVendas({
+  periodoInicial,
+  tz,
+  desde,
+  podeBaixar = false,
+}: {
+  periodoInicial: Periodo;
+  tz: string;
+  /** O dia da primeira venda — liga o atalho "Todos os meses". */
+  desde?: string;
+  /** Gerente e administrador baixam o arquivo; a rota confere de novo. */
+  podeBaixar?: boolean;
+}) {
   const t = useT();
   const tagDeIdioma = useTagDeIdioma();
   const [periodo, setPeriodo] = useState<Periodo>(periodoInicial);
@@ -84,7 +96,12 @@ export function PainelDeVendas({ periodoInicial, tz }: { periodoInicial: Periodo
   }
   const comRecorte = recorte.pipelineId !== "" || recorte.tag !== "";
 
-  const periodoMudou = periodo.de !== periodoInicial.de || periodo.ate !== periodoInicial.ate;
+  const periodoMudou = periodo.todos === true || periodo.de !== periodoInicial.de || periodo.ate !== periodoInicial.ate;
+  // O arquivo leva o MESMO período e recorte que a tela está mostrando.
+  const parametros = new URLSearchParams({ de: periodo.de, ate: periodo.ate });
+  if (recorte.pipelineId) parametros.set("pipeline_id", recorte.pipelineId);
+  if (recorte.tag) parametros.set("tag", recorte.tag);
+  if (periodo.todos) parametros.set("todos", "1");
 
   const porcentagem = useMemo(
     () => new Intl.NumberFormat(tagDeIdioma, { style: "percent", maximumFractionDigits: 1 }),
@@ -109,7 +126,7 @@ export function PainelDeVendas({ periodoInicial, tz }: { periodoInicial: Periodo
       <div className="flex flex-wrap items-end gap-3" data-testid="recorte-do-painel">
         <div className="flex flex-col gap-1 text-xs text-text-muted">
           {t("Período")}
-          <SeletorDePeriodo periodo={periodo} tz={tz} aoMudar={setPeriodo} />
+          <SeletorDePeriodo periodo={periodo} tz={tz} aoMudar={setPeriodo} desde={desde} />
         </div>
         <label className="flex flex-col gap-1 text-xs text-text-muted">
           {t("Funil")}
@@ -155,6 +172,16 @@ export function PainelDeVendas({ periodoInicial, tz }: { periodoInicial: Periodo
           >
             {t("Restaurar filtros")}
           </button>
+        )}
+        {podeBaixar && (
+          <a
+            href={`/api/v1/reports/painel-de-vendas/export?${parametros.toString()}`}
+            download
+            data-testid="baixar-excel"
+            className="ml-auto rounded-lg border border-border bg-surface px-3 py-2 text-sm hover:bg-surface-elevated max-md:min-h-11"
+          >
+            {t("Baixar Excel")}
+          </a>
         )}
         {isFetching && !isLoading ? <span className="pb-2 text-xs text-text-muted">{t("Atualizando…")}</span> : null}
       </div>

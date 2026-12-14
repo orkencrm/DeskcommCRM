@@ -16,6 +16,8 @@ export type AtalhoDePeriodo = (typeof ATALHOS_DE_PERIODO)[number];
 export interface Periodo {
   de: string;
   ate: string;
+  /** "Todos os meses": começa na primeira venda, sem teto de dias, série mensal. */
+  todos?: boolean;
 }
 
 /** Soma `dias` (pode ser negativo) a uma data de calendário. */

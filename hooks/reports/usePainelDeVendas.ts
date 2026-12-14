@@ -26,15 +26,18 @@ export function usePainelDeVendas(periodo: {
   ate: string;
   pipelineId?: string | null;
   tag?: string | null;
+  todos?: boolean;
 }) {
   const pipelineId = periodo.pipelineId || null;
   const tag = periodo.tag || null;
+  const todos = periodo.todos === true;
   return useQuery({
-    queryKey: ["reports", "painel-de-vendas", periodo.de, periodo.ate, pipelineId, tag],
+    queryKey: ["reports", "painel-de-vendas", periodo.de, periodo.ate, pipelineId, tag, todos],
     queryFn: async () => {
       const params = new URLSearchParams({ de: periodo.de, ate: periodo.ate });
       if (pipelineId) params.set("pipeline_id", pipelineId);
       if (tag) params.set("tag", tag);
+      if (todos) params.set("todos", "1");
       return apiClient.get<{ data: RespostaDoPainelDeVendas }>(
         `/api/v1/reports/painel-de-vendas?${params.toString()}`,
       );

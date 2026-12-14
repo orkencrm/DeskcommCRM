@@ -24320,6 +24320,8 @@ export const DICIONARIO: Traducoes = {
   "Minutos de espera": { es: "Minutos de espera" },
   "minutos (de 15 a 2880)": { es: "minutos (de 15 a 2880)" },
   "Escreva o que a mensagem diz acima: sem isso, não há o que resumir.": { es: "Escribe arriba lo que dice el mensaje: sin eso, no hay qué resumir." },
+  "Todos os meses": { es: "Todos los meses" },
+  "Baixar Excel": { es: "Descargar Excel" },
   "Soma de": { es: "Suma de" },
   "venda(s) registrada(s)": { es: "venta(s) registrada(s)" },
   "Só quem faz parte da equipe desta empresa pode assumir a conversa. No modo suporte, entre com a conta de um atendente ou adicione a sua conta à equipe.": { es: "Solo quien forma parte del equipo de esta empresa puede asumir la conversación. En el modo soporte, entra con la cuenta de un agente o agrega tu cuenta al equipo." },
