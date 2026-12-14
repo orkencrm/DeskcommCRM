@@ -75,6 +75,12 @@ export async function GET(req: NextRequest): Promise<Response> {
 
   const observacoes = new Map(lido.registradas.map((v) => [v.id, v.observacao ?? ""]));
 
+  // A MESMA régua de rótulo de membro da tela.
+  const nomeDoVendedor = (id: string) => {
+    const nome = lido.vendedores[id] ?? null;
+    return rotuloDoMembro({ full_name: nome, email: null, user_id: id }, t);
+  };
+
   const linhas: LinhaDeVenda[] = lido.painel.lista.map((v) => {
     const contato = v.contact_id ? lido.contatos[v.contact_id] : undefined;
     return {
@@ -84,7 +90,7 @@ export async function GET(req: NextRequest): Promise<Response> {
       centavos: v.centavos,
       moeda: lido.painel.moeda,
       vendedor: v.vendedor_user_id
-        ? rotuloDoMembro({ full_name: lido.vendedores[v.vendedor_user_id] ?? null, email: null, user_id: v.vendedor_user_id }, t)
+        ? nomeDoVendedor(v.vendedor_user_id)
         : t("Sem vendedor"),
       funil: v.pipeline_id ? (lido.nomesDosFunis[v.pipeline_id] ?? "") : "",
       negocio: v.titulo ?? "",
