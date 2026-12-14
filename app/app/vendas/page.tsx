@@ -9,9 +9,12 @@ import { redirect } from "next/navigation";
 
 import { PainelDeVendas } from "@/components/relatorios/painel-de-vendas";
 import { requireAuth, resolveActiveOrg } from "@/lib/auth/server";
+import { roleAtLeast } from "@/lib/auth/types";
 import { traduzir } from "@/lib/i18n/dicionario";
 import { periodoDoAtalho } from "@/lib/relatorios/atalhos-de-periodo";
+import { primeiraVenda } from "@/lib/relatorios/primeira-venda";
 import { fusoDoRelatorio } from "@/lib/relatorios/janela";
+import { createClient } from "@/lib/supabase/server";
 
 export const metadata = { title: "Vendas" };
 export const dynamic = "force-dynamic";
@@ -23,6 +26,9 @@ export default async function Page() {
 
   const t = (texto: string) => traduzir(texto, user.idioma);
   const tz = fusoDoRelatorio(org.timezone ?? null);
+  const periodoDoMes = periodoDoAtalho("mes", new Date(), tz);
+  const desde = (await primeiraVenda(await createClient(), org.orgId, tz)) ?? periodoDoMes.de;
+  const podeBaixar = (user.is_platform_admin && !user.support) || roleAtLeast(org.role, "manager");
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
@@ -32,7 +38,7 @@ export default async function Page() {
           {t("Quanto você vendeu, quantas vendas, o ticket médio e a conversão — os negócios ganhos no funil.")}
         </p>
       </div>
-      <PainelDeVendas periodoInicial={periodoDoAtalho("mes", new Date(), tz)} tz={tz} />
+      <PainelDeVendas periodoInicial={periodoDoMes} tz={tz} desde={desde} podeBaixar={podeBaixar} />
     </div>
   );
 }

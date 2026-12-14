@@ -198,6 +198,7 @@
       "GET /api/v1/reports/comercial",
       "GET /api/v1/reports/financeiro",
       "GET /api/v1/reports/painel-de-vendas",
+      "GET /api/v1/reports/painel-de-vendas/export",
       "GET /api/v1/reports/tags",
       "GET /api/v1/reports/vendas/export",
       "PATCH /api/v1/metrics/atrito"
@@ -1767,7 +1768,17 @@
         {
           "nome": "querySchema",
           "origem": "local",
-          "hash": "7ab3a0cdc9f09a29"
+          "hash": "7af2a3f059a997b4"
+        }
+      ],
+      "resposta": []
+    },
+    "/api/v1/reports/painel-de-vendas/export": {
+      "corpo": [
+        {
+          "nome": "querySchema",
+          "origem": "local",
+          "hash": "e62745be662fca13"
         }
       ],
       "resposta": []

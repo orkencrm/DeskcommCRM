@@ -201,13 +201,17 @@ export function montarPainelDeVendas(entrada: {
   negociosDasVendas?: ReadonlyMap<string, NegocioDaVenda>;
   /** Negócios que têm QUALQUER venda registrada: o ganho deles não conta de novo. */
   negociosComVendaRegistrada?: ReadonlySet<string>;
+  /** Força a série por dia ou por mês. Ausente = decide pelo tamanho da janela. */
+  granularidade?: GranularidadeDoPainel;
+  /** Quantas vendas a lista traz. Ausente = o limite da tela. */
+  limiteDaLista?: number;
 }): PainelDeVendas {
   const { janela } = entrada;
   const filtro: FiltroDoRelatorio = entrada.filtro ?? { pipeline_id: null, tag: null };
   const moeda = entrada.moedaDaOrganizacao.trim().toUpperCase();
   const comRegistro = entrada.negociosComVendaRegistrada ?? new Set<string>();
   const granularidade: GranularidadeDoPainel =
-    diasDaJanela(janela.de, janela.ate) > DIAS_DA_SERIE_DIARIA ? "mes" : "dia";
+    entrada.granularidade ?? (diasDaJanela(janela.de, janela.ate) > DIAS_DA_SERIE_DIARIA ? "mes" : "dia");
 
   const inicio = Date.parse(janela.from);
   const fim = Date.parse(janela.to);
@@ -330,7 +334,7 @@ export function montarPainelDeVendas(entrada: {
       clientes: ranking(vendas, (v) => (v.contact_id ? [v.contact_id] : [])),
       funis: ranking(vendas, (v) => (v.pipeline_id ? [v.pipeline_id] : [])),
     },
-    lista: ordenadas.slice(0, LIMITE_DA_LISTA_DO_PAINEL),
+    lista: ordenadas.slice(0, entrada.limiteDaLista ?? LIMITE_DA_LISTA_DO_PAINEL),
     vendas_no_recorte: vendas.length,
   };
 }
