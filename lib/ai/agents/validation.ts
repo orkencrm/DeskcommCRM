@@ -95,6 +95,8 @@ const triggerConfigSchema = z
     // de propósito: versão antiga sem o campo lê como desligado, e salvar uma
     // versão não grava a chave em quem nunca mexeu.
     resume_on_handback: z.boolean().optional(),
+    // Áudio do cliente para a IA sem mensagem (`agent/pausa-por-audio.ts`).
+    pausar_em_audio: z.boolean().optional(),
     // PRIMEIRA MENSAGEM do agente: uma Resposta rápida (em geral um áudio de
     // boas-vindas) que sai antes da IA em conversa nova. Opcional e sem default:
     // versão antiga lê como desligado. A leitura do motor é

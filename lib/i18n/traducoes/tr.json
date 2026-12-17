@@ -11740,5 +11740,8 @@
   "minutos (de 15 a 2880)": "dakika (15 ile 2880 arası)",
   "Escreva o que a mensagem diz acima: sem isso, não há o que resumir.": "Mesajın ne söylediğini yukarıya yazın: o olmadan özetlenecek bir şey yok.",
   "Todos os meses": "Tüm aylar",
-  "Baixar Excel": "Excel indir"
+  "Baixar Excel": "Excel indir",
+  "Parar sem responder quando o cliente mandar áudio": "Müşteri ses gönderdiğinde yanıt vermeden dur",
+  "Ao chegar um áudio, o agente não envia nenhuma mensagem e a conversa fica para a equipe. Para a IA voltar, clique em Devolver ao automático.": "Ses geldiğinde temsilci hiçbir mesaj göndermez ve görüşme ekibe kalır. Yapay zekayı geri getirmek için Otomatiğe geri ver’e tıklayın.",
+  "O cliente mandou um áudio. A IA parou sem responder.": "Müşteri ses gönderdi. Yapay zeka yanıt vermeden durdu."
 }

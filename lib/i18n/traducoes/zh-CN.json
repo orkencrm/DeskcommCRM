@@ -6241,5 +6241,8 @@
   "minutos (de 15 a 2880)": "分钟（15 到 2880）",
   "Escreva o que a mensagem diz acima: sem isso, não há o que resumir.": "请在上方写下消息的内容：否则没有可总结的内容。",
   "Todos os meses": "所有月份",
-  "Baixar Excel": "下载 Excel"
+  "Baixar Excel": "下载 Excel",
+  "Parar sem responder quando o cliente mandar áudio": "客户发送语音时停止且不回复",
+  "Ao chegar um áudio, o agente não envia nenhuma mensagem e a conversa fica para a equipe. Para a IA voltar, clique em Devolver ao automático.": "收到语音时，智能体不发送任何消息，对话交给团队处理。要让 AI 继续，请点击“交还自动处理”。",
+  "O cliente mandou um áudio. A IA parou sem responder.": "客户发送了语音。AI 未回复即已停止。"
 }

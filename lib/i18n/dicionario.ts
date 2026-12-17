@@ -24307,6 +24307,8 @@ export const DICIONARIO: Traducoes = {
   "Nenhuma venda registrada neste negócio.": { es: "Ninguna venta registrada en este negocio." },
   "Nenhuma venda ainda. Use Registrar venda para adicionar.": { es: "Ninguna venta todavía. Usa Registrar venta para agregar." },
   "Valor previsto": { es: "Valor previsto" },
+  "Parar sem responder quando o cliente mandar áudio": { es: "Detenerse sin responder cuando el cliente envíe un audio" },
+  "Ao chegar um áudio, o agente não envia nenhuma mensagem e a conversa fica para a equipe. Para a IA voltar, clique em Devolver ao automático.": { es: "Cuando llega un audio, el agente no envía ningún mensaje y la conversación queda para el equipo. Para que la IA vuelva, haz clic en Devolver al automático." },
   "Enviar uma mensagem pronta antes da IA falar": { es: "Enviar un mensaje listo antes de que hable la IA" },
   "Em conversa nova, o cliente recebe primeiro a Resposta rápida que você escolher (um áudio de boas-vindas, por exemplo). Depois a IA espera o cliente responder e só então conversa.": { es: "En una conversación nueva, el cliente recibe primero la Respuesta rápida que elijas (un audio de bienvenida, por ejemplo). Luego la IA espera la respuesta del cliente y recién ahí conversa." },
   "Qual Resposta rápida enviar": { es: "Qué Respuesta rápida enviar" },

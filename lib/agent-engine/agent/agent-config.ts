@@ -44,6 +44,8 @@ export interface PublishedAgentConfig {
    * recurso. Ver `primeira-mensagem.ts`.
    */
   primeiraMensagem?: PrimeiraMensagem | null;
+  /** Áudio do cliente passa a conversa para a equipe sem mensagem — `pausa-por-audio.ts`. */
+  pausarEmAudio?: boolean;
   operationMode?: 'automatic' | 'assisted';
   pausedAt?: string | null;
   operationRevision?: string;
@@ -443,6 +445,7 @@ function mapAgentConfigRow(r: Row): PublishedAgentConfig {
     // (sem filtro ⇒ entra em tudo), nunca uma mordaça acidental (#2679).
     filtroDePalavraChave: lerFiltroDePalavraChave(r.trigger_config),
     primeiraMensagem: lerPrimeiraMensagem(r.trigger_config),
+    pausarEmAudio: (r.trigger_config as { pausar_em_audio?: unknown } | null)?.pausar_em_audio === true,
     versionCreatedBy: r.version_created_by,
     agentCreatedBy: r.agent_created_by,
     // `?? false`: mesma direção segura de `operatorEnabled` — gasto novo nasce
