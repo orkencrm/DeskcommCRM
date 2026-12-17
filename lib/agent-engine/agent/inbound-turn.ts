@@ -416,6 +416,7 @@ import {
   criarParadaAposEnvioFinal,
   type ModoDaParada,
 } from './parada-apos-envio';
+import { passarAudioParaEquipe, temAudioSemResposta } from './pausa-por-audio';
 
 /**
  * A descrição da ferramenta `request_human_handoff` nos DOIS lados da chave por
@@ -4355,6 +4356,23 @@ async function executarTurnoDoAgente(
       });
       throw new JobSettledError('intervalo mínimo entre respostas — job reagendado');
     }
+  }
+
+  // ÁUDIO PAUSA A IA (`pausa-por-audio.ts`): opção do agente. Depois de tudo que
+  // já silencia o turno e antes de qualquer envio — nem a primeira mensagem sai.
+  if (
+    agentConfig?.pausarEmAudio === true &&
+    !preview &&
+    liveJob().kind === 'inbound_turn' &&
+    (await temAudioSemResposta(pool, tenantId, input.conversationId))
+  ) {
+    await passarAudioParaEquipe(
+      pool,
+      { tenantId, leadId, conversationId: input.conversationId },
+      { idioma: idiomaDaOrg, log: runLog },
+    );
+    runLog.info('áudio do cliente — conversa passada para a equipe sem mensagem');
+    return;
   }
 
   // A PRIMEIRA MENSAGEM DO AGENTE (`primeira-mensagem.ts`). Em conversa NOVA — nenhuma
