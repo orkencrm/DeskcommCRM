@@ -55,6 +55,9 @@ export async function passarAudioParaEquipe(
     conversationSummary: briefing.body,
     inboxTitle: 'Cliente mandou áudio — ouvir e responder',
     passagem: { origem: 'runtime_nativo', motivoCodigo: 'verificacao_manual', briefing },
+    // Silêncio PEDIDO pela organização (a opção do agente): o desfecho é declarado,
+    // não omitido — a Central registra que o cliente não foi avisado e por quê.
+    avisoAoLead: { avisado: false, porque: 'opcao_audio_sem_aviso' },
     log: opts.log,
   });
 }
