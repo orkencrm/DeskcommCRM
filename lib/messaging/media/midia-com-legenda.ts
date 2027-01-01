@@ -34,7 +34,7 @@
  * `.webm` cai nesse caso de propósito — a MESMA extensão serve a áudio e a vídeo,
  * e mandar um como o outro é o envio errado que ninguém vê.
  */
-import { kindFromMime } from "./upload-validation";
+import { kindFromMime, MIME_COMPACTADO_POR_EXTENSAO } from "./upload-validation";
 
 /** O que a legenda pode acompanhar. */
 export type TipoDeMidiaComLegenda = "image" | "video" | "audio" | "document";
@@ -57,7 +57,11 @@ const MIME_POR_EXTENSAO: Record<string, string> = {
   "3gp": "video/3gpp",
   mov: "video/quicktime",
   // áudio — `ogg`/`opus` é o que o WhatsApp usa como NOTA DE VOZ; os outros
-  // saem pela MESMA rota de nota de voz com conversão (o transporte converte).
+  // saem pela MESMA rota de nota de voz, e quem converte depende do canal: o
+  // transporte de QR converte no envio (`server-convert`), e nos canais que
+  // declaram `opus-only` o envio converte ANTES do envelope
+  // (`lib/messaging/media/nota-de-voz-por-url.ts`). O `wav-only` das redes
+  // sociais só aceita wav e NÃO passa por essa conversão.
   ogg: "audio/ogg",
   opus: "audio/ogg",
   mp3: "audio/mpeg",
@@ -77,7 +81,8 @@ const MIME_POR_EXTENSAO: Record<string, string> = {
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   txt: "text/plain",
   csv: "text/csv",
-  zip: "application/zip",
+  // compactados — o mapa é o MESMO do upload (`MIME_COMPACTADO_POR_EXTENSAO`), sem segunda cópia.
+  ...MIME_COMPACTADO_POR_EXTENSAO,
 };
 
 /** Extensão da URL, minúscula e sem query/âncora. `null` quando não há ou a URL é inválida. */

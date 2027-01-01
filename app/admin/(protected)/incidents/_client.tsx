@@ -1,13 +1,8 @@
 "use client";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Aviso } from "@/components/ui/aviso";
+import { BarraDeFiltros, FiltroDeLista } from "@/components/ui/barra-de-filtros";
+import { CabecalhoDaTela } from "@/components/ui/cabecalho-da-tela";
 import {
   IncidentsTable,
   IncidentsTableSkeleton,
@@ -17,6 +12,7 @@ import {
   type AdminIncidentsFilters,
   type IncidentStatus,
   type IncidentSeverity,
+  type IncidentOrder,
 } from "@/hooks/useAdminIncidents";
 import { useT } from "@/hooks/i18n/useT";
 
@@ -38,88 +34,88 @@ export function IncidentsClient() {
     status: "open",
   });
 
-  const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } =
-    useAdminIncidents(filters);
-
-  const rows = data?.pages.flatMap((p) => p.data ?? []) ?? [];
-  const total = rows.length;
+  const [pagina, setPagina] = useState(1);
+  const [tamanho, setTamanho] = useState(20);
+  const [ordem, setOrdem] = useState<IncidentOrder | undefined>();
+  const [direcao, setDirecao] = useState<"asc" | "desc">("asc");
+  const { data, isLoading, isError, isFetching, isPlaceholderData } = useAdminIncidents(
+    filters,
+    pagina,
+    tamanho,
+    ordem,
+    direcao,
+  );
+  const rows = data?.data ?? [];
+  const total = data?.meta?.total ?? 0;
+  const paginaAtual = isPlaceholderData ? pagina : (data?.meta?.page ?? pagina);
+  const ordenar = (campo: IncidentOrder) => {
+    setDirecao(ordem === campo && direcao === "asc" ? "desc" : "asc");
+    setOrdem(campo);
+    setPagina(1);
+  };
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t("Incidentes")}</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            {isLoading
-              ? t("Carregando...")
-              : `${total} ${total !== 1 ? t("incidentes") : t("incidente")}${hasNextPage ? "+" : ""}`}
-          </p>
-        </div>
-      </div>
+      <CabecalhoDaTela
+        titulo={t("Incidentes")}
+        descricao={
+          isLoading || isPlaceholderData
+            ? t("Carregando...")
+            : `${total} ${total !== 1 ? t("incidentes") : t("incidente")}`
+        }
+      />
 
-      {/* Filters */}
-      <div className="flex flex-wrap gap-3">
-        <Select
-          value={filters.status ?? "open"}
-          onValueChange={(v) =>
-            setFilters((f) => ({ ...f, status: v as IncidentStatus }))
-          }
-        >
-          <SelectTrigger className="w-[160px]">
-            <SelectValue placeholder={t("Status")} />
-          </SelectTrigger>
-          <SelectContent>
-            {STATUS_OPTIONS.map((opt) => (
-              <SelectItem key={opt.value} value={opt.value}>
-                {t(opt.label)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select
-          value={filters.severity ?? "all"}
-          onValueChange={(v) =>
-            setFilters((f) => ({
-              ...f,
-              severity: v === "all" ? undefined : (v as IncidentSeverity),
-            }))
-          }
-        >
-          <SelectTrigger className="w-[160px]">
-            <SelectValue placeholder={t("Severidade")} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("Todas severidades")}</SelectItem>
-            {SEVERITY_OPTIONS.map((opt) => (
-              <SelectItem key={opt.value} value={opt.value}>
-                {t(opt.label)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        {(filters.severity ?? filters.tenant_id) && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setFilters((f) => ({ status: f.status }))}
-          >
-            {t("Limpar filtros")}
-          </Button>
-        )}
-      </div>
+      <BarraDeFiltros
+        onLimpar={
+          (filters.severity ?? filters.tenant_id) !== undefined &&
+          (() => {
+            setPagina(1);
+            setFilters((f) => ({ status: f.status }));
+          })
+        }
+      >
+        <FiltroDeLista
+          rotulo={t("Filtrar por status")}
+          valor={filters.status ?? "open"}
+          opcoes={STATUS_OPTIONS.map((o) => ({ valor: o.value, rotulo: t(o.label) }))}
+          onTrocar={(status) => {
+            setPagina(1);
+            setFilters((f) => ({ ...f, status }));
+          }}
+        />
+        <FiltroDeLista
+          rotulo={t("Filtrar por severidade")}
+          todos={t("Todas severidades")}
+          valor={filters.severity}
+          opcoes={SEVERITY_OPTIONS.map((o) => ({ valor: o.value, rotulo: t(o.label) }))}
+          onTrocar={(severity) => {
+            setPagina(1);
+            setFilters((f) => ({ ...f, severity }));
+          }}
+        />
+      </BarraDeFiltros>
 
       {/* Table */}
-      {isLoading ? (
+      {isLoading || isPlaceholderData ? (
         <IncidentsTableSkeleton />
+      ) : isError ? (
+        <Aviso tom="erro">{t("Erro ao carregar incidentes.")}</Aviso>
       ) : (
         <IncidentsTable
           data={rows}
-          hasNextPage={hasNextPage}
-          isFetchingNextPage={isFetchingNextPage}
-          onLoadMore={() => void fetchNextPage()}
+          pagina={paginaAtual}
+          tamanho={tamanho}
+          total={total}
+          totalDePaginas={data?.meta?.total_pages ?? 1}
+          carregando={isFetching}
+          ordem={ordem}
+          direcao={direcao}
+          onOrdenar={ordenar}
+          onPagina={setPagina}
+          onTamanho={(n) => {
+            setTamanho(n);
+            setPagina(1);
+          }}
         />
       )}
     </div>

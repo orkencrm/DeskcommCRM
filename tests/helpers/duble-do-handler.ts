@@ -93,6 +93,8 @@ export interface RetornoDoDubleDoHandler {
 
 interface CadeiaAguardavel extends PromiseLike<{ error: null }> {
   eq: (coluna: string, valor: unknown) => CadeiaAguardavel;
+  /** O filtro `or` do PostgREST, gravado inteiro (`coluna: "or"`), como o `.eq()`. */
+  or: (filtro: string) => CadeiaAguardavel;
 }
 
 function cadeiaAguardavel(
@@ -102,6 +104,10 @@ function cadeiaAguardavel(
   const cadeia: CadeiaAguardavel = {
     eq: (coluna, valor) => {
       capturas.filtros[tabela]!.push({ coluna, valor });
+      return cadeia;
+    },
+    or: (filtro) => {
+      capturas.filtros[tabela]!.push({ coluna: "or", valor: filtro });
       return cadeia;
     },
     then: (resolve, reject) => Promise.resolve({ error: null }).then(resolve, reject),
@@ -164,6 +170,18 @@ export function projetar(linha: LinhaDoDuble, select: string): LinhaDoDuble {
  * espelho do canal, aviso ao lead, guarda de agenda) — toca hoje. Uma tabela
  * nova deve ser adicionada aqui uma vez, não em cinco fakes diferentes.
  */
+let ultimo: SupabaseClient | null = null;
+
+/**
+ * O cliente do último dublê criado. O handler grava a linha de MÍDIA pelo cliente do
+ * servidor; o `createAdminClient` dublado de um teste aponta `from` para cá e as duas
+ * escritas caem nas mesmas capturas.
+ */
+export function ultimoDubleDoHandler(): SupabaseClient {
+  if (!ultimo) throw new Error("duble-do-handler: nenhum dublê criado ainda");
+  return ultimo;
+}
+
 export function criarDubleDoHandler(
   opcoes: OpcoesDoDubleDoHandler,
 ): RetornoDoDubleDoHandler {
@@ -622,6 +640,11 @@ export function criarDubleDoHandler(
                 capturas.filtros.messages!.push({ coluna, valor: `gt:${String(valor)}` });
                 return cadeia;
               },
+              gte: (coluna: string, valor: unknown) => {
+                filtros.push((r) => String(r[coluna] ?? "") >= String(valor));
+                capturas.filtros.messages!.push({ coluna, valor: `gte:${String(valor)}` });
+                return cadeia;
+              },
               order: () => cadeia,
               limit: () => cadeia,
               // A leitura em lote casa os filtros como o PostgREST faria. Era
@@ -729,8 +752,9 @@ export function criarDubleDoHandler(
     },
   };
 
+  ultimo = client as unknown as SupabaseClient;
   return {
-    supabase: client as unknown as SupabaseClient,
+    supabase: ultimo,
     capturas,
     mensagens,
   };

@@ -16,6 +16,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { ApiError } from "@/lib/api/types";
 import type { HandlerCtx } from "@/lib/api/handlers/types";
+import * as agenda from "@/lib/amigo/agenda";
 import { audit } from "@/lib/audit";
 
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined), isServiceRoleConfigured: vi.fn(() => true) }));
@@ -25,7 +26,10 @@ vi.mock("@/lib/atendimento/fronteira-server", () => ({
   currentExecutionJob: vi.fn(() => null),
   currentExecutionAgentOperation: vi.fn(() => null),
 }));
-vi.mock("@/lib/instalacao/modulos", () => ({ moduloLigado: vi.fn(async () => false) }));
+vi.mock("@/lib/instalacao/modulos", () => ({
+  moduloLigado: vi.fn(async () => false),
+  modulosLigados: vi.fn(async () => []),
+}));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn(() => ({})) }));
 // A grade de horário livre é outra peça: aqui basta dizer que o horário pedido está livre.
 vi.mock("@/lib/agenda/consulta", async (importOriginal) => {
@@ -322,6 +326,24 @@ describe("criação sem serviço — o ramo depende de haver responsáveis", () 
   // #5280: o adicional ocupa a agenda do colega, então segue a opção do principal.
   const atendenteDono = { ...ctx, actor: { type: "user", id: PRINCIPAL, role: "agent" } } as unknown as HandlerCtx;
 
+  it("retorna 422 com o código de contexto quando a marcação deve ocorrer no Feegow", async () => {
+    const autoridade = vi.spyOn(agenda, "agendaAuthority").mockResolvedValueOnce({
+      provider: "feegow",
+      connectionId: X,
+    });
+    try {
+      await expect(marcarAgendamentoHandler(supabaseCriacao(), ctx, entrada as never)).rejects.toMatchObject({
+        status: 422,
+        code: "agenda_feegow_context_required",
+        details: { provider: "feegow", path: agenda.FEEGOW_AGENDA_PATH },
+      });
+      expect(chamadasInsert).toHaveLength(0);
+      expect(chamadasRpcCriacao).toHaveLength(0);
+    } finally {
+      autoridade.mockRestore();
+    }
+  });
+
   it("(c) atendente com a opção desligada incluindo um colega: 403 appointment_do_colega e nada gravado", async () => {
     chaveDosColegasCriacao = false;
     const erro = await marcarAgendamentoHandler(supabaseCriacao(), atendenteDono, {
@@ -429,6 +451,12 @@ describe("opção POR SETOR (#5304) — quem está fora do setor não passa pela
           };
         }
         if (tabela === "user_organizations") return { data: [{ user_id: X }, { user_id: Y }], error: null };
+        // A rota lê os vínculos de `attendant_sector_members` quando a resposta
+        // traz só o escalar `setor` (#6434): aqui o escalar é o único vínculo
+        // que o cenário declara. Devolver vazio recusaria quem está no setor.
+        if (tabela === "attendant_sector_members") {
+          return { data: regra.setor ? [{ sector_id: regra.setor }] : [], error: null };
+        }
         return { data: [], error: null };
       };
       c.maybeSingle = resolve;

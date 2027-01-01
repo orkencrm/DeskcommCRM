@@ -22,6 +22,7 @@ import { marcarConversaComMensagem } from "@/lib/channels/marcar-conversa";
 import { gravarReacaoDeMensagem } from "@/lib/channels/reacao";
 import { aplicarEfeitosPosEntrada } from "@/lib/channels/pos-entrada";
 import { ORIGEM_DO_WHATSAPP_OPERADOR } from "@/lib/channels/origem-do-negocio";
+import { marcarConversaIniciadaPeloCelular } from "@/lib/channels/conversa-iniciada-pelo-celular";
 import { garantirLeadDaConversa } from "@/lib/leads/nascimento-do-lead";
 import {
   MOTIVO_COMANDO_OFF,
@@ -32,6 +33,7 @@ import {
 import { agenteAceitaComandoDeCelular, lerComandoDeControle } from "@/lib/escalacao/comando-de-canal";
 import { devolverAtendimentoAoAgente } from "@/lib/escalacao/retomada";
 import { getWahaClient } from "@/lib/waha/client";
+import { lerRestricaoDoNumero } from "@/lib/waha/restricao-do-numero";
 import { chaveDaConversa, naFilaDaConversa } from "@/lib/waha/fila-da-conversa";
 import { lerBloqueioDeChamadas } from "@/lib/organizacao/bloqueio-de-chamadas";
 import { acelerarPipelineDeEventos } from "@/lib/dev/kick-local-pipeline";
@@ -51,7 +53,9 @@ import { ackToStatus } from "@/lib/types/messaging";
 import { fraseDaFalhaDeCanal } from "@/lib/channels/frases-de-falha";
 import { emitirFalhaDeEntrega, telefoneDoEmbed, type EmbedDoContato } from "@/lib/messaging/falha-de-entrega";
 import type { WahaEnvelope, WahaPayload } from "@/lib/waha/envelope";
-import { bareWaMessageId, chatIdFromWaMessageId, wahaEchoExternalIds } from "@/lib/waha/message-id";
+import { bareWaMessageId, chatIdFromWaMessageId, partesDoIdDeMensagem, wahaEchoExternalIds } from "@/lib/waha/message-id";
+import { idDoEnvioNoWhatsapp, podeSerIdDoNossoEnvio } from "@/lib/waha/id-do-envio";
+import { CODIGO_DO_ENVIO_INCERTO, mensagemIncerta } from "@/lib/channels/falha-de-envio";
 import { logger } from "@/lib/logger";
 import { numeroJaAquecido } from "@/lib/ai/pacing-knobs";
 import { nomeDeArquivoLimpo } from "@/lib/messaging/media/nome-de-arquivo";
@@ -141,10 +145,98 @@ const JANELA_DO_ECO_MS = 60_000;
  * pela conversa do celular (issue #3138).
  *
  * `failed` fica FORA de propósito: ali nada foi ao canal, então não existe eco
- * que explique a mensagem. A comparação de corpo abaixo limita o resto — frase
+ * que explique a mensagem. A exceção é a falha INCERTA (`mensagemIncerta`), que
+ * `ehEcoDeEnvioNosso` acrescenta: ela pode ter saído. A comparação de corpo abaixo limita o resto — frase
  * diferente continua sendo digitação de verdade (os controles de #519/#2066).
  */
 const STATUS_DE_ENVIO_NOSSO = ["queued", "sending", "sent", "delivered", "read"];
+
+/** Até quando o eco ainda pode provar um envio cuja resposta se perdeu. */
+const JANELA_DA_PROVA_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * O ECO QUE PROVA O ENVIO — e fecha a linha que esperava por ele.
+ *
+ * O texto e o cartão saem com o id decidido por nós (`idDoEnvioNoWhatsapp`),
+ * derivado de `messages.id`. Quando a resposta do envio se perde (tempo
+ * esgotado, conexão cortada, processo que caiu), a linha fica sem
+ * `external_id`; o eco traz esse id, e ele só pode ter saído daquela linha. Não
+ * é "texto parecido": é a mesma mensagem.
+ *
+ * `failed` entra: o id exato desmente a falha, qualquer que tenha sido.
+ *
+ * O eco com `ack` negativo prova o CONTRÁRIO: o WhatsApp tem a mensagem e a
+ * recusou. A linha fecha como no aviso de erro (`marcarAckDeErro`).
+ */
+async function confirmarEnvioPeloEco(
+  admin: Admin,
+  session: Session,
+  p: WahaPayload,
+  externalId: string,
+): Promise<{ conversationId: string; institucional: boolean; recusada: boolean } | null> {
+  const idDaMensagem = partesDoIdDeMensagem(p.id ?? "").mensagem;
+  if (!podeSerIdDoNossoEnvio(idDaMensagem)) return null;
+  const { data, error } = await admin
+    .from("messages")
+    .select("id, conversation_id, metadata")
+    .eq("organization_id", session.organization_id)
+    .eq("channel_session_id", session.id)
+    .eq("direction", "outbound")
+    .is("external_id", null)
+    .in("status", ["queued", "sending", "sent", "failed"])
+    .gte("updated_at", new Date(Date.now() - JANELA_DA_PROVA_MS).toISOString())
+    .order("updated_at", { ascending: false })
+    .limit(500);
+  if (error) lancarFalhaDeIngestao("messages.select envio sem confirmação", error);
+  const linha = ((data ?? []) as { id: string; conversation_id: string; metadata: unknown }[]).find(
+    (m) => idDoEnvioNoWhatsapp(m.id) === idDaMensagem,
+  );
+  if (!linha) return null;
+  const recusada = (p.ack ?? 0) < 0;
+  const { data: gravadas, error: erroAoGravar } = await admin
+    .from("messages")
+    .update({
+      external_id: externalId,
+      ack: p.ack ?? 0,
+      ...(recusada ? FALHA_NO_ACK : { status: "sent", error_code: null, error_message: null }),
+    })
+    .eq("organization_id", session.organization_id)
+    .eq("id", linha.id)
+    // Quem chegou primeiro (a resposta do envio ou outra entrega deste eco) vale.
+    .is("external_id", null)
+    .select("id");
+  if (erroAoGravar && erroAoGravar.code !== "23505") {
+    lancarFalhaDeIngestao("messages.update confirmação do envio", erroAoGravar);
+  }
+  if (recusada) {
+    if (gravadas?.length) {
+      const { data: falhas } = await admin
+        .from("messages")
+        .select(COLUNAS_DA_FALHA_NO_ACK)
+        .eq("organization_id", session.organization_id)
+        .eq("id", linha.id);
+      await emitirFalhasNoAck(admin, session, falhas);
+    }
+  } else {
+    // A campanha já tinha contado esta pessoa como falha. Daqui em diante os
+    // avisos de entrega a fazem avançar sozinhos (`fn_campanha_sincroniza_ack`).
+    const { error: erroNaCampanha } = await admin
+      .from("campaign_recipients")
+      .update({ status: "sent", last_error_code: null, last_error_detail: null })
+      .eq("organization_id", session.organization_id)
+      .eq("message_id", linha.id)
+      .eq("status", "failed")
+      .eq("last_error_code", CODIGO_DO_ENVIO_INCERTO);
+    if (erroNaCampanha) {
+      logger.warn("waha.ingest: destinatário da campanha não corrigido", { detail: erroNaCampanha.message });
+    }
+  }
+  return {
+    conversationId: linha.conversation_id,
+    institucional: ehMensagemInstitucional(linha.metadata),
+    recusada,
+  };
+}
 
 /**
  * A mensagem `fromMe` que chegou é o eco de um envio que ESTE CRM acabou de
@@ -196,7 +288,7 @@ async function ehEcoDeEnvioNosso(
   const desde = new Date(Date.now() - JANELA_DO_ECO_MS).toISOString();
   let consulta = admin
     .from("messages")
-    .select("id, body, type, external_id, status, metadata")
+    .select("id, body, type, external_id, status, error_code, metadata")
     .eq("organization_id", organizationId)
     .eq("conversation_id", conversationId)
     .eq("direction", "outbound")
@@ -226,7 +318,7 @@ async function ehEcoDeEnvioNosso(
     // grava JUNTO do id (`marcarEnviada`); `queued`/`sending` são o "em voo" de
     // sempre. Qual status vale para qual das duas marcas é o laço abaixo — aqui é
     // só o recorte de linhas que a decisão pode usar.
-    .in("status", STATUS_DE_ENVIO_NOSSO)
+    .in("status", [...STATUS_DE_ENVIO_NOSSO, "failed"])
     // `updated_at`, e não `created_at`: o reenvio (`POST /messages/{id}/retry`)
     // põe na fila uma linha criada há muito tempo, e o eco dele tem de casar do
     // mesmo jeito. Para o envio novo dá no mesmo (`updated_at` nasce igual a
@@ -260,8 +352,10 @@ async function ehEcoDeEnvioNosso(
       type?: string | null;
       external_id?: string | null;
       status?: string | null;
+      error_code?: string | null;
       metadata?: unknown;
     };
+    if (l.status === "failed" && !mensagemIncerta(l)) continue;
 
     // ── MARCA 2 (#3165): o CARIMBO do envio já está NESTA linha, com o id do
     // canal que acabou de chegar. É a MESMA mensagem — e é prova mais forte que a
@@ -879,29 +973,58 @@ async function ingerirMensagemDeGrupo(
   if (!p.id) return;
   const now = new Date().toISOString();
   try {
-    await gravarMensagemDeGrupo(criarIngestDeGrupoDb(admin as unknown as SupabaseClient), {
-      organizationId: session.organization_id,
-      channelSessionId: session.id,
-      groupChatId,
-      direction,
-      externalId: p.id,
-      type: resolveMessageType(p),
-      body: bodyOf(p),
-      mediaUrl: mediaUrlOf(p),
-      mediaMime: mediaMimeOf(p),
-      // O mesmo leitor da conversa individual: sem isto, documento de grupo
-      // entrava sem `media_filename` e o "Baixar" saía com nome gerado.
-      nomeDoArquivo: mediaFilenameOf(p),
-      temMidia: p.hasMedia === true,
-      sentAt: dataDoTimestamp(p.timestamp, now),
-      // `fromMe`: quem escreveu é o dono do número — o `pushName` é o da loja.
-      remetente: direction === "inbound" ? remetenteDoGrupo(p) : null,
-      // #3566 — quem foi mencionado vai junto, nas duas direções: a lista está
-      // no payload de qualquer mensagem de grupo, e o eco de um envio nosso
-      // também tem as menções que o celular escreveu.
-      mencoes: mencoesDoGrupo(p),
-      rawType: p.type ?? null,
-    });
+    await gravarMensagemDeGrupo(
+      criarIngestDeGrupoDb(admin as unknown as SupabaseClient),
+      {
+        organizationId: session.organization_id,
+        channelSessionId: session.id,
+        groupChatId,
+        direction,
+        externalId: p.id,
+        type: resolveMessageType(p),
+        body: bodyOf(p),
+        mediaUrl: mediaUrlOf(p),
+        mediaMime: mediaMimeOf(p),
+        // O mesmo leitor da conversa individual: sem isto, documento de grupo
+        // entrava sem `media_filename` e o "Baixar" saía com nome gerado.
+        nomeDoArquivo: mediaFilenameOf(p),
+        temMidia: p.hasMedia === true,
+        sentAt: dataDoTimestamp(p.timestamp, now),
+        // `fromMe`: quem escreveu é o dono do número — o `pushName` é o da loja.
+        remetente: direction === "inbound" ? remetenteDoGrupo(p) : null,
+        // #3566 — quem foi mencionado vai junto, nas duas direções: a lista está
+        // no payload de qualquer mensagem de grupo, e o eco de um envio nosso
+        // também tem as menções que o celular escreveu.
+        mencoes: mencoesDoGrupo(p),
+        rawType: p.type ?? null,
+      },
+      {
+        // #5849 — a chave do número abriu este grupo AGORA: o acervo que o
+        // canal já guardou entra por baixo desta mensagem. O `import` é
+        // dinâmico de propósito — `lib/channels/historico/acervo-de-grupo.ts`
+        // importa os leitores de payload DAQUI, e um import estático fecharia o ciclo
+        // `waha/ingest → channels/historico/acervo-de-grupo → waha/ingest`.
+        aoAbrirGrupoNovo: async () => {
+          const { criarDepsDoAcervo, trazerAcervoDoGrupo } = await import("@/lib/channels/historico/acervo-de-grupo");
+          const sessionRef = session.waha_session_name;
+          if (!sessionRef) return;
+          const acervo = await trazerAcervoDoGrupo(criarDepsDoAcervo(admin as unknown as SupabaseClient), {
+            organizationId: session.organization_id,
+            channelSessionId: session.id,
+            sessionRef,
+            groupChatId,
+          });
+          if (acervo.erro) {
+            logger.warn("waha.ingest: acervo do grupo novo não veio", {
+              organization_id: session.organization_id,
+              group_chat_id: groupChatId,
+              gravadas: acervo.gravadas,
+              causa: acervo.erro,
+            });
+          }
+        },
+      },
+    );
   } catch (err) {
     logger.error("waha.ingest: mensagem de grupo não gravada", {
       organization_id: session.organization_id,
@@ -1613,6 +1736,17 @@ async function nascerLeadDaConversaPeloCelular(
       origem: ORIGEM_DO_WHATSAPP_OPERADOR,
       channelSessionId: session.id,
     });
+    // #6462: com a conexão em `quando_responder`, a fala do operador não cria o
+    // card — mas a conversa começou por ela. A marca fica gravada na conversa
+    // para o card que nascer na resposta do contato manter a origem
+    // `whatsapp_operador` (ver `lib/channels/conversa-iniciada-pelo-celular.ts`).
+    if (!nascimento.criado && nascimento.motivo === "aguardando_resposta_do_contato") {
+      await marcarConversaIniciadaPeloCelular(
+        admin as unknown as SupabaseClient,
+        session.organization_id,
+        conversationId,
+      );
+    }
     logger.info(
       nascimento.criado
         ? "waha.ingest: lead criado a partir do celular"
@@ -1674,8 +1808,10 @@ async function handleOutboundFromUserPhone(
   // como `fromMe`, e só o dedup por `external_id` a reconhece como nossa.
   const grupo = grupoDoEnvio(p, chatId);
   if (!p.id) return;
-  // O pino não tem `body` nem mídia: sem a terceira condição ele era descartado aqui.
-  if (!p.body && !localizacaoDoPayload(p) && !mediaUrlOf(p) && !p.hasMedia) return;
+  // NOWEB may only include a contact card or location inside _data.message.
+  // The nested contact fields are untyped, so only accept a readable body.
+  const texto = bodyOf(p);
+  if ((typeof texto !== "string" || !texto) && !mediaUrlOf(p) && !p.hasMedia) return;
 
   // ── O CONVITE DE EQUIPE NÃO VIRA ATENDIMENTO ────────────────────────────
   //
@@ -1689,7 +1825,7 @@ async function handleOutboundFromUserPhone(
   // nada no schema guarda o id de um envio direto, e o link só existe num
   // convite. Vale também para o convite colado à mão no celular.
   // Sem telefone e sem corpo no log, pela mesma regra do corte do aviso.
-  if (levaLinkDeConvite(bodyOf(p))) {
+  if (levaLinkDeConvite(texto)) {
     logger.info("[ingest] eco de convite de equipe ignorado", {
       organizationId: session.organization_id,
       sessionId: session.id,
@@ -1776,6 +1912,23 @@ async function handleOutboundFromUserPhone(
     .maybeSingle();
   if (jaRegistrada) return; // nasceu no envio; quem atualiza o status é o ack
 
+  const confirmado = await confirmarEnvioPeloEco(admin, session, p, grupo ? p.id : (bare ?? p.id));
+  if (confirmado) {
+    // Mesma regra do eco em voo, no fim desta função: a institucional não mexe
+    // na conversa. A de grupo tem a prévia própria, gravada pelo envio.
+    if (!grupo && !confirmado.institucional && !confirmado.recusada) {
+      await markConversation(
+        admin,
+        session.organization_id,
+        confirmado.conversationId,
+        "outbound",
+        previewFromMessage(p),
+        new Date().toISOString(),
+      );
+    }
+    return;
+  }
+
   // O desvio de GRUPO mora aqui, DEPOIS do dedup do eco e ANTES de qualquer
   // efeito da conversa individual (contato, pausa da IA, audit).
   //
@@ -1819,7 +1972,7 @@ async function handleOutboundFromUserPhone(
   // Comando de controle vindo do celular (`#on`/`#off`). Só a mensagem INTEIRA
   // conta (ver `lib/escalacao/comando-de-canal.ts`). Reconhecer não é aplicar:
   // quem decide se vale é o interruptor do agente, lá embaixo.
-  const comando = lerComandoDeControle(bodyOf(p));
+  const comando = lerComandoDeControle(texto);
 
   // A MENSAGEM AUTOMÁTICA DE OUTRO SISTEMA LIGADO AO MESMO CELULAR. O texto casa com
   // a lista "Mensagens do aparelho a ignorar" deste canal? Então não é uma pessoa
@@ -1839,7 +1992,7 @@ async function handleOutboundFromUserPhone(
     admin,
     session.organization_id,
     session.id,
-    bodyOf(p),
+    texto,
   );
   const aparelhoIgnorado =
     casouComALista &&
@@ -1859,7 +2012,7 @@ async function handleOutboundFromUserPhone(
       direction: "outbound",
       status: "sent",
       ack: p.ack ?? null,
-      body: bodyOf(p),
+      body: texto,
       media_url: mediaUrlOf(p),
       media_mime: mediaMimeOf(p),
       sent_via: aparelhoIgnorado ? "automation" : "external_device",
@@ -2091,20 +2244,31 @@ async function handleOutboundFromUserPhone(
  * (ACK 2/3) recupera `failed`, como na main: a falha pode ter sido um timeout
  * antes da confirmação. ACK 0/1 não prova entrega e não recupera a falha.
  */
-async function handleAck(admin: Admin, session: Session, p: WahaPayload): Promise<void> {
+async function handleAck(
+  admin: Admin,
+  session: Session,
+  p: WahaPayload,
+  deGrupo = false,
+  me: unknown = null,
+): Promise<void> {
   if (!p.id) return;
-  const ack = p.ack ?? 0;
+  const ehGrupo =
+    deGrupo ||
+    p.id.includes("@g.us") ||
+    p.from?.endsWith("@g.us") === true ||
+    p.to?.endsWith("@g.us") === true;
+  const candidates = candidatosDoAck(p, ehGrupo, me);
+  if (candidates.length === 0) return;
+
+  const ack = ackEfetivoDoRecibo(p, deGrupo);
   const now = new Date().toISOString();
 
-  // O ack do WAHA 2026.x vem como `{fromMe}_{chatId}_{bareId}`. O NOWEB grava
-  // `external_id` = bareId (id interno), o WEBJS grava o `_serialized` completo.
-  // Casar as duas formas cobre ambos os engines sem tocar no external_id de
-  // inbound (que é full e sustenta o dedup 23505).
-  const bare = bareWaMessageId(p.id);
-  const candidates = bare === p.id ? [p.id] : [p.id, bare];
-
   if (ack < 0) {
-    await marcarAckDeErro(admin, session, candidates, now);
+    // Em grupo, o -1 com participante (no campo ou no 4.º segmento do id) é o
+    // erro de UM destinatário e não derruba a mensagem. Sem participante
+    // (`true_<grupo>_<chave>`) é o erro do envio inteiro: falha, como na main.
+    if (ehGrupo && (textoNaoVazio(p.participant) !== null || p.id.split("_").length >= 4)) return;
+    await marcarAckDeErro(admin, session, candidates, now, ehGrupo);
     return;
   }
 
@@ -2119,20 +2283,92 @@ async function handleAck(admin: Admin, session: Session, p: WahaPayload): Promis
     status === "read" ? ["sending", "sent", "delivered", "failed"]
     : status === "delivered" ? ["sending", "sent", "failed"]
     : ["sending"];
-  const { error } = await admin
+  let qStatus = admin
     .from("messages")
     .update({ ack, status })
-    .eq("organization_id", session.organization_id)
-    .in("external_id", candidates)
-    .in("status", antes);
+    .eq("organization_id", session.organization_id);
+  if (ehGrupo) qStatus = qStatus.eq("channel_session_id", session.id);
+  const { error } = await qStatus.in("external_id", candidates).in("status", antes);
   if (error) {
     logger.warn("waha.ingest: aviso de entrega não gravado", { detail: error.message });
   }
 
+  // ACK 1 numa linha que já saiu (`status = sent`, `ack = 0`). O envio normal
+  // grava `sent`/`ack 0`; sem este caminho o aviso do servidor nunca entrava
+  // na linha (o `antes` acima só cobre `sending`) e o número parecia mudo por
+  // 20 min mesmo tendo CHEGADO ao servidor do WhatsApp. Grava só o ack: o
+  // status já é `sent`, e "chegou ao servidor" não é "o aparelho recebeu" —
+  // quem move para `delivered`/`read` continua sendo o ACK 2/3.
+  if (status === "sent") {
+    let qSoAck = admin
+      .from("messages")
+      .update({ ack })
+      .eq("organization_id", session.organization_id);
+    if (ehGrupo) qSoAck = qSoAck.eq("channel_session_id", session.id);
+    const { error: erroSoAck } = await qSoAck.in("external_id", candidates).eq("status", "sent");
+    if (erroSoAck) {
+      logger.warn("waha.ingest: ack de servidor não gravado", { detail: erroSoAck.message });
+    }
+  }
+
   // Ordem das horas: entregue antes de lido. "Lido sem entregue antes" carimba
   // as duas com o mesmo `now`, como o Zernio. Cada coluna só recebe a primeira.
-  if (ack >= 2) await carimbarUmaVez(admin, session, candidates, "delivered_at", now);
-  if (ack >= 3) await carimbarUmaVez(admin, session, candidates, "read_at", now);
+  if (ack >= 2) await carimbarUmaVez(admin, session, candidates, "delivered_at", now, ehGrupo);
+  if (ack >= 3) await carimbarUmaVez(admin, session, candidates, "read_at", now, ehGrupo);
+}
+
+function candidatosDoAck(p: WahaPayload, ehGrupo: boolean, me: unknown): string[] {
+  if (!p.id) return [];
+  if (!ehGrupo) {
+    // O ack do WAHA 2026.x vem como `{fromMe}_{chatId}_{bareId}`. O NOWEB grava
+    // `external_id` = bareId (id interno), o WEBJS grava o `_serialized` completo.
+    // Casar as duas formas cobre ambos os engines sem tocar no external_id de
+    // inbound (que é full e sustenta o dedup 23505).
+    const bare = bareWaMessageId(p.id);
+    return bare === p.id ? [p.id] : [p.id, bare];
+  }
+  const partes = partesDoIdDeMensagem(p.id);
+  if (
+    partes.chat === "status@broadcast" ||
+    p.from === "status@broadcast" ||
+    p.to === "status@broadcast"
+  ) {
+    return [];
+  }
+  if (!partes.mensagem || partes.mensagem.includes("@")) return [];
+  const grupo =
+    partes.chat?.endsWith("@g.us")
+      ? partes.chat
+      : p.from?.endsWith("@g.us")
+        ? p.from
+        : p.to?.endsWith("@g.us")
+          ? p.to
+          : null;
+  if (!grupo) return [...new Set([p.id, partes.mensagem])];
+  const conta = objetoSimples(me);
+  const ecos = [conta?.lid, conta?.id]
+    .filter((jid) => textoNaoVazio(jid) !== null)
+    .map((jid) => `true_${grupo}_${partes.mensagem}_${jid}`);
+  return [...new Set([p.id, ...wahaEchoExternalIds(partes.mensagem, grupo), ...ecos])];
+}
+
+function ackEfetivoDoRecibo(p: WahaPayload, deGrupo: boolean): number {
+  const ack = p.ack ?? 0;
+  if (!deGrupo || ack < 0) return ack;
+  const dados = p._data as { receipt?: unknown } | null | undefined;
+  const recibo =
+    dados && typeof dados.receipt === "object" && dados.receipt !== null
+      ? (dados.receipt as {
+          receiptTimestamp?: unknown;
+          readTimestamp?: unknown;
+          playedTimestamp?: unknown;
+        })
+      : null;
+  if (!recibo) return ack;
+  if (recibo.playedTimestamp) return Math.max(ack, 4);
+  if (recibo.readTimestamp) return Math.max(ack, 3);
+  if (recibo.receiptTimestamp) return Math.max(ack, 2);
+  return ack;
 }
 
 async function carimbarUmaVez(
@@ -2141,13 +2377,16 @@ async function carimbarUmaVez(
   candidates: string[],
   coluna: "delivered_at" | "read_at",
   quando: string,
+  ehGrupo: boolean,
 ): Promise<void> {
   // Só carimbar depois de a linha avançar: se o UPDATE de status falhou, uma
   // linha ainda `failed` não ganha hora de entrega sem mudar seu estado.
-  const { error } = await admin
+  let q = admin
     .from("messages")
     .update({ [coluna]: quando })
-    .eq("organization_id", session.organization_id)
+    .eq("organization_id", session.organization_id);
+  if (ehGrupo) q = q.eq("channel_session_id", session.id);
+  const { error } = await q
     .in("external_id", candidates)
     .neq("status", "failed")
     .is(coluna, null);
@@ -2155,6 +2394,14 @@ async function carimbarUmaVez(
     logger.warn("waha.ingest: hora do aviso não gravada", { detail: error.message, coluna });
   }
 }
+
+/** O desfecho de `ack = -1`, igual no aviso de entrega e no eco do envio. */
+const FALHA_NO_ACK = {
+  status: "failed",
+  error_code: "ack_error",
+  error_message: fraseDaFalhaDeCanal("ack_error"),
+};
+const COLUNAS_DA_FALHA_NO_ACK = "id, conversation_id, contact_id, sent_via, contacts:contact_id(phone_number)";
 
 /**
  * ack = -1: o WhatsApp recusou a mensagem DEPOIS de o transporte tê-la aceitado.
@@ -2170,27 +2417,29 @@ async function marcarAckDeErro(
   session: Session,
   candidates: string[],
   now: string,
+  ehGrupo: boolean,
 ): Promise<void> {
-  const frase = fraseDaFalhaDeCanal("ack_error");
-  const { data, error } = await admin
+  let q = admin
     .from("messages")
-    .update({
-      ack: -1,
-      status: "failed",
-      error_code: "ack_error",
-      error_message: frase,
-      updated_at: now,
-    })
-    .eq("organization_id", session.organization_id)
+    .update({ ack: -1, ...FALHA_NO_ACK, updated_at: now })
+    .eq("organization_id", session.organization_id);
+  if (ehGrupo) q = q.eq("channel_session_id", session.id);
+  const { data, error } = await q
     .in("external_id", candidates)
     .in("status", ["sending", "sent"])
-    .select("id, conversation_id, contact_id, sent_via, contacts:contact_id(phone_number)");
+    .select(COLUNAS_DA_FALHA_NO_ACK);
   if (error) {
     logger.warn("waha.ingest: aviso de erro não gravado", { detail: error.message });
     return;
   }
-  // Só as linhas que ESTE aviso marcou: emitir por linha que não casou seria
-  // evento de uma falha que não aconteceu aqui.
+  await emitirFalhasNoAck(admin, session, data);
+}
+
+/**
+ * Só as linhas que ESTE aviso marcou: emitir por linha que não casou seria
+ * evento de uma falha que não aconteceu aqui.
+ */
+async function emitirFalhasNoAck(admin: Admin, session: Session, data: unknown): Promise<void> {
   const linhas = (data ?? []) as unknown as Array<{
     id: string;
     conversation_id: string | null;
@@ -2208,7 +2457,7 @@ async function marcarAckDeErro(
         contact_id: linha.contact_id,
         contact: telefoneDoEmbed(linha.contacts),
         sent_via: linha.sent_via,
-        erro: { codigo: "ack_error", titulo: frase },
+        erro: { codigo: "ack_error", titulo: FALHA_NO_ACK.error_message },
       },
     });
   }
@@ -2271,7 +2520,7 @@ async function handleSessionStatus(
   // aviso de sempre (quem não sabe o número não silencia conexão nenhuma).
   const { data: linha, error: erroDaLeitura } = await admin
     .from("channel_sessions")
-    .select("display_name, phone_number")
+    .select("display_name, phone_number, status_reason")
     .eq("organization_id", session.organization_id)
     .eq("id", session.id)
     .maybeSingle();
@@ -2379,11 +2628,37 @@ async function handleSessionStatus(
   // O `numero` vai junto: é o que separa conexão de QR nunca pareado dentro do
   // próprio seam de aviso (#3416) — e ele é lido ANTES do UPDATE, de propósito,
   // porque é a leitura que decide o ramo do descarte logo acima.
+
+  // ─── A restrição a contatos novos, quando o evento a traz (#5891) ────────
+  //
+  // O `WORKING` pode carregar `reachoutTimelock` (463) e `messageCapping` (475)
+  // no `data` — a MESMA leitura da sonda (`lerRestricaoDoNumero`), para a Central
+  // não depender de qual dos dois caminhos falou primeiro.
+  //
+  // E quando o evento NÃO traz nenhum dos dois, `defeitosSemMedida`: este
+  // caminho não mediu a restrição e por isso não pode FECHAR o aviso que a
+  // sonda (ou o próprio envio) abriu. Sem isso, cada `session.status` — e o
+  // WAHA manda um a cada reconexão — resolvia o crítico com `detail: null` e a
+  // varredura o reabria cinco minutos depois: o aviso piscando na Central, que
+  // é o pior desfecho dos dois.
+  const restricao = status === "WORKING" ? lerRestricaoDoNumero(p.data) : null;
+
   await sincronizarSaudeDaConexao(
     admin,
-    { id: session.id, organization_id: session.organization_id, status, phone_number: numero },
+    {
+      id: session.id,
+      organization_id: session.organization_id,
+      status,
+      phone_number: numero,
+      status_reason: linha?.status_reason as string | null | undefined,
+    },
     // Veio do próprio transporte: se ele conseguiu nos contar, está alcançável.
-    { reachable: true, status, detail: null },
+    {
+      reachable: true,
+      status,
+      detail: restricao?.detalhe ?? null,
+      ...(restricao?.semMedida ? { defeitosSemMedida: ["envio_restrito" as const] } : {}),
+    },
     apelido,
   );
 }
@@ -2445,11 +2720,30 @@ async function handleMessageEdited(
   const corpo = typeof p.body === "string" ? p.body : null;
   if (corpo === null) return;
 
+  const formas = formasDaMensagemOriginal(p.editedMessageId, p.from ?? "", p.fromMe);
+  const editadaEm = new Date().toISOString();
   await admin
     .from("messages")
-    .update({ body: corpo, edited_at: new Date().toISOString() })
+    .update({ body: corpo, edited_at: editadaEm })
     .eq("organization_id", session.organization_id)
-    .in("external_id", formasDaMensagemOriginal(p.editedMessageId, p.from ?? "", p.fromMe));
+    .in("external_id", formas);
+  // O ECO DA EDIÇÃO ASSINADA. A mensagem que o CRM manda com assinatura sai como
+  // `*Nome*\ntexto` e é gravada só como `texto`; a rota de edição reaplica a
+  // assinatura, e o eco devolve o texto COM ela. Sem esta segunda escrita o
+  // balão passava a mostrar `*Nome*` depois de editar. Só nas origens que o
+  // envio assina (humano no CRM e IA) — o que alguém digitou no celular
+  // começando com negrito fica como veio.
+  if (p.fromMe === true) {
+    const semLinha = semAssinatura(corpo);
+    if (semLinha !== corpo) {
+      await admin
+        .from("messages")
+        .update({ body: semLinha, edited_at: editadaEm })
+        .eq("organization_id", session.organization_id)
+        .in("external_id", formas)
+        .in("sent_via", ["user", "ai"]);
+    }
+  }
 }
 
 /**
@@ -2616,16 +2910,27 @@ async function handleReaction(admin: Admin, session: Session, p: WahaPayload): P
   // composto, e o chat pode vir em outro formato (`@lid` × `@c.us`) — o mesmo
   // par de candidatos do `handleAck` e da citação, mais o sufixo `_<cauda>`.
   const chat = p.to ?? chatIdFromWaMessageId(externalId) ?? p.from ?? "";
-  const cauda = bareWaMessageId(alvoId);
+  // Em grupo o alvo traz o participante no 4.º segmento: a mensagem é o 2.º
+  // depois do chat (`partesDoIdDeMensagem`), nunca o JID de quem reagiu.
+  const alvoPartes = partesDoIdDeMensagem(alvoId);
+  const cauda = alvoPartes.mensagem;
+  const chatDoAlvo = alvoPartes.chat ?? chat;
+  // As formas de chat (`@lid` × `@c.us`) saem do mesmo helper do ack e da
+  // citação, com a cauda da MENSAGEM; o `alvoId` cobre o id como veio.
+  const candidatosDoAlvo = [
+    ...new Set([alvoId, ...wahaEchoExternalIds(cauda, chat), ...wahaEchoExternalIds(cauda, chatDoAlvo)]),
+  ];
   const desfecho = await gravarReacaoDeMensagem(admin as unknown as SupabaseClient, {
     organizationId: session.organization_id,
     channelSessionId: session.id,
     externalId,
     alvoExternalId: alvoId,
-    candidatosDoAlvo: wahaEchoExternalIds(alvoId, chat),
+    candidatosDoAlvo,
     // Mesmo teto da resolução da citada: abaixo de 16 caracteres o LIKE
-    // casaria outra mensagem por coincidência em vez de achar esta.
-    sufixoDoAlvo: cauda.length >= 16 ? `_${cauda}` : null,
+    // casaria outra mensagem por coincidência em vez de achar esta. Um JID na
+    // cauda (alvo sem id de mensagem) nunca vira sufixo: casaria o participante
+    // em todas as mensagens dele na sessão.
+    sufixoDoAlvo: cauda.length >= 16 && !cauda.includes("@") ? `_${cauda}` : null,
     // `text` vazio é a REMOÇÃO do gesto — o caso que apaga a linha anterior.
     emoji: typeof miolo?.text === "string" ? miolo.text.trim() : null,
     author: autor,
@@ -2726,8 +3031,8 @@ export async function dispatchWahaEvent(
       }
     });
     await vez;
-  } else if (eventType === "message.ack") {
-    await handleAck(admin, session, payload);
+  } else if (eventType === "message.ack" || eventType === "message.ack.group") {
+    await handleAck(admin, session, payload, eventType === "message.ack.group", envelope.me);
   } else if (eventType === "message.edited") {
     await handleMessageEdited(admin, session, payload);
   } else if (eventType === "message.revoked") {

@@ -86,11 +86,21 @@ interface Violacao {
  * padrão é o mesmo defeito de não decidir.
  */
 const ALLOWLIST: Record<string, string> = {
+  "feegow.feegow_cadastros":
+    "O vínculo inteiro é dado do titular e precisa ser apagado, não ter colunas anuladas. " +
+    "trg_feegow_redigir remove o vínculo na anonimização, provado em feegow-provisionadora.test.ts.",
+  "feegow.feegow_recibos":
+    "O recibo de agendamento é apagado por inteiro na anonimização, inclusive seu protocolo. " +
+    "trg_feegow_redigir executa a exclusão, provada em feegow-provisionadora.test.ts.",
   "amigo.amigo_patient_links":
     "Vínculo contato ↔ paciente do Amigo (#4227): a linha inteira É o dado, e a seção declarada " +
     "só sabe anular coluna. Fica fora da seção porque a anonimização a APAGA: o gatilho " +
     "trg_amigo_redigir_titular (migration 9393) remove o vínculo do contato anonimizado e redige " +
     "o espelho das consultas e os recibos daquele paciente; provado em amigo-modulo.test.ts.",
+  "studio.studio_spaces":
+    "O campo name é o título do mapa compartilhado da empresa. A tabela não tem vínculo " +
+    "com contacts. Os blocos guardam filtros, não as linhas consultadas (espaco-salvo.test.ts). " +
+    "Vincular a seção só pela empresa apagaria mapas de toda a equipe ao anonimizar um contato.",
   "cadencias.email_cadences":
     "Configuração compartilhada da sequência por organização, sem vínculo com contacts. " +
     "name nomeia a cadência, e configuracao/passos guardam modelos, não a execução " +
@@ -119,6 +129,24 @@ const ALLOWLIST: Record<string, string> = {
     "quantidade, reason em vocabulário do programa e idempotency_key são dado " +
     "do programa de fidelidade, e a pessoa por trás já está anônima na cascata " +
     "(contact_id vira contato anonimizado, não contato legível).",
+  "hotelaria.hotelaria_propriedades":
+    "O hotel da rede: `nome` é o nome do HOTEL, não de pessoa — é o que derruba a régua. " +
+    "O único dado de hóspede possível é a `amostra` transitória do tradutor, que o gatilho " +
+    "trg_hotelaria_redigir_titular (migration 9636) apaga ao anonimizar qualquer contato da " +
+    "organização; a sessão nem a lê (grant por coluna). Provado em hotelaria-modulo.test.ts.",
+  "hotelaria.hotelaria_reservas":
+    "A estadia é dado do negócio (datas, quarto, valores); o hóspede não é copiado, a fonte é " +
+    "`contacts`. O único texto livre é `observacoes`, que trg_hotelaria_redigir_titular " +
+    "(migration 9636) apaga ao anonimizar o contato; o vínculo fica, apontando para o contato " +
+    "já anonimizado, e apagar o contato o zera (on delete set null). Provado em hotelaria-modulo.test.ts.",
+  "trabalhadores.trabalhadores_equipe":
+    "`nome` é o que a empresa dá ao trabalhador de IA (ex.: \"Ana, analista\"), não o de uma " +
+    "pessoa: a tabela não tem contato, telefone nem texto sobre cliente. É o nome da coluna que " +
+    "derruba a régua, não o dado.",
+  "trabalhadores.trabalhadores_avaliacao_alvos":
+    "Só ids: diz quem estava no grupo medido, sem nome, telefone nem texto. Fica na anonimização, " +
+    "porque o contato apontado já não identifica ninguém, e sai em cascata na exclusão; o tamanho " +
+    "do grupo está congelado na avaliação. Provado em trabalhadores-privacidade.test.ts.",
   "ouvidoria.ouvidoria_manifestacoes":
     "Decisão escrita no catálogo LGPD (#3611, fatia 1): a manifestação é o " +
     "documento da ouvidoria que a empresa tem de responder, e redigir o texto " +
@@ -279,6 +307,12 @@ describe("LGPD — módulo que cria tabela com dado da pessoa tem que declarar a
     // E confirmou que nenhuma delas tem FK para contacts nem coluna de dado pessoal.
     expect(tabelaExigeRegistroLGPD("honorarios_contratos").exige).toBe(false);
     expect(tabelaExigeRegistroLGPD("honorarios_parcelas").exige).toBe(false);
+    // A justificativa do Studio só vale para o título. Qualquer FK para contacts ou
+    // outra coluna identificada pela régua exige rever a decisão.
+    expect(relacionadas).toContain("studio_spaces");
+    expect(tabelaExigeRegistroLGPD("studio_spaces").razoes).toEqual([
+      "coluna(s) nomeando dado pessoal: name",
+    ]);
   });
 
   it("SABOTAGEM prevista: tabela de módulo com FK para contacts e coluna de dado pessoal SEM seção REPROVA", () => {

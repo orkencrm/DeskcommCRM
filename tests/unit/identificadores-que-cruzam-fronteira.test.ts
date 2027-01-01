@@ -192,6 +192,11 @@ const SITES: { arquivo: string; fronteira: string; papel?: "gerador" | "validado
   // Org e uuid nossos — o nome do arquivo que o operador escolheu nunca entra na
   // chave, e a extensão vem da assinatura dos bytes, não do nome.
   { arquivo: "app/api/v1/contacts/[id]/avatar/route.ts", fronteira: "storage.chave-de-objeto" },
+  // #6002: a foto de perfil que a própria pessoa envia. A chave é
+  // `perfil/<user_id>/<uuid>`, sem extensão — o `user_id` vem da SESSÃO (nunca
+  // do corpo) e o uuid é gerado aqui; o tipo sai da assinatura dos bytes
+  // (png/jpeg/webp), não do `content-type` nem do nome que o navegador mandou.
+  { arquivo: "app/api/v1/profile/avatar/route.ts", fronteira: "storage.chave-de-objeto" },
   // #3635: o upload do cabeçalho saiu da rota do parceiro para `lib/` quando o
   // canal oficial direto passou a gerenciar modelo pela tela — a lógica é a
   // mesma, e as duas rotas (`partner/templates/media` e `templates/media`) são só
@@ -259,13 +264,23 @@ const SITES: { arquivo: string; fronteira: string; papel?: "gerador" | "validado
   { arquivo: "hooks/contacts/useImportWhatsAppLabels.ts", fronteira: "api.idempotency-key", papel: "gerador" },
   { arquivo: "hooks/contacts/useSyncPhoneContacts.ts", fronteira: "api.idempotency-key", papel: "gerador" },
   { arquivo: "lib/api/client.ts", fronteira: "api.idempotency-key", papel: "gerador" },
+  // A API v2 do provedor do número oficial exige a chave no envio de mensagem e
+  // nas escritas que criam recurso: `randomUUID()` NOVO por chamada, nunca
+  // derivado da mensagem — a mesma chave devolveria a recusa velha na nova tentativa.
+  { arquivo: "lib/channels/zernio/api-v2.ts", fronteira: "api.idempotency-key", papel: "gerador" },
   { arquivo: "lib/api/idempotency.ts", fronteira: "api.idempotency-key", papel: "validador" },
+  // O executor repassa o UUID estável de chaveDoPasso. plano.test.ts verifica formato e repetição por alvo.
+  { arquivo: "lib/assistente-gerencial/executar-plano.ts", fronteira: "api.idempotency-key" },
+  // A revisão exige um UUID e repassa a mesma chave à criação nativa de tarefa.
+  { arquivo: "app/api/v1/assistente-gerencial/tarefa/route.ts", fronteira: "api.idempotency-key", papel: "validador" },
   { arquivo: "lib/extensions/http.ts", fronteira: "api.idempotency-key", papel: "validador" },
   { arquivo: "app/api/v1/agencia/clientes/route.ts", fronteira: "api.idempotency-key", papel: "validador" },
   { arquivo: "app/api/v1/admin/tenants/route.ts", fronteira: "api.idempotency-key", papel: "validador" },
   { arquivo: "app/api/v1/channel-sessions/route.ts", fronteira: "api.idempotency-key", papel: "validador" },
   { arquivo: "app/api/v1/lgpd/requests/[id]/approve/route.ts", fronteira: "api.idempotency-key", papel: "validador" },
   { arquivo: "app/api/v1/onboarding/whatsapp/session/route.ts", fronteira: "api.idempotency-key", papel: "validador" },
+  { arquivo: "app/api/v1/pagamentos/cobrancas/[id]/reenviar/route.ts", fronteira: "api.idempotency-key", papel: "validador" },
+  { arquivo: "app/api/v1/conversations/[id]/cobrancas/route.ts", fronteira: "api.idempotency-key", papel: "validador" },
   // Módulo `amigo` (#4227): a tela gera a chave e a rota de operações a valida.
   { arquivo: "app/app/integrations/amigo/_api.ts", fronteira: "api.idempotency-key", papel: "gerador" },
   { arquivo: "app/api/v1/integrations/amigo/execute/route.ts", fronteira: "api.idempotency-key", papel: "validador" },

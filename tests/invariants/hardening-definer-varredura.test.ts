@@ -120,6 +120,18 @@ const AUTHENTICATED_PERMITIDO: readonly Excecao[] = [
       "fn_role_at_least(p_org, 'manager'), mesmo papel da RLS de honorarios_parcelas.",
   },
   {
+    fn: "fn_apagar_contato_com_historico(uuid,uuid)",
+    razao:
+      "DELETE app/api/v1/contacts/[id]/route.ts → deleteContactHandler " +
+      "(app/api/v1/contacts/_handler.ts) usa createClient da sessão. Definer porque " +
+      "mensagem e conversa são apagadas só pelo servidor (9792) e o histórico sai com a " +
+      "ficha numa transação só. Para uma pessoa, a função exige " +
+      "`fn_role_at_least(p_organization_id, 'agent')` ou plataforma full, " +
+      "`fn_support_write_allowed`, `fn_session_mfa_proven`, a ficha visível para ela e só " +
+      "as conversas de `fn_can_view_conversation`; todo comando é fechado por " +
+      "organization_id. tests/invariants/mensagem-na-propria-conversa.test.ts prova cada recusa.",
+  },
+  {
     fn: "fn_finalizar_comanda(uuid,uuid,uuid,integer)",
     razao:
       "POST app/api/v1/financeiro/comandas/[id]/finalizar/route.ts e " +
@@ -237,6 +249,17 @@ const AUTHENTICATED_PERMITIDO: readonly Excecao[] = [
       "tipo, contato, conversa e convidados na organização. " +
       "tests/invariants/agenda-responsaveis.test.ts prova JWT A/B, o isolamento cross-org e " +
       "as recusas.",
+  },
+  {
+    fn: "fn_agenda_grava_recibo(uuid,jsonb,jsonb)",
+    razao:
+      "app/api/v1/agenda/agendamentos/_handler.ts passa o client da sessão a fn_agenda_com_recibo " +
+      "(invoker: a escrita da agenda segue sob a RLS de quem chama), e é ela que chama esta. É " +
+      "definer porque o recibo da chave é do servidor, e a sessão pode não ter privilégio na " +
+      "tabela dele. auth.uid() exige papel agent em p_org (fn_role_at_least); só os dois endpoints " +
+      "da agenda, e só a linha que ainda é reserva com o expires_at exato de quem reservou. " +
+      "tests/invariants/agenda-efeito-com-recibo.test.ts prova a sessão de quem atende, a " +
+      "organização alheia, o endpoint alheio e o bilhete de outra tentativa.",
   },
   {
     fn: "fn_agenda_settings(uuid,jsonb)",
@@ -381,6 +404,18 @@ const AUTHENTICATED_PERMITIDO: readonly Excecao[] = [
       "lembrete: auth.uid(), fn_role_at_least(p_org,'admin'), fn_support_write_allowed(p_org) " +
       "e fn_session_mfa_proven(); só atualiza a linha da organização pedida e recusa quem " +
       "ainda não tem configuração. Prova: tests/invariants/resumo-so-com-agendamento-escrita.test.ts.",
+  },
+  {
+    fn: "fn_definir_modelo_do_aviso_de_agendamento(uuid,uuid)",
+    razao:
+      "A porta de escrita de `config_aviso_de_agendamento.modelo_id` (migration 9812): o " +
+      "modelo aprovado que leva o aviso quando a conexão só manda modelo. PUT " +
+      "app/api/v1/agenda/aviso/route.ts chama com createClient da sessão, depois de " +
+      "fn_definir_aviso_de_agendamento. Mesmas guardas das irmãs: auth.uid(), " +
+      "fn_role_at_least(p_org,'admin'), fn_support_write_allowed(p_org) e fn_session_mfa_proven(); " +
+      "só aceita modelo DA organização e da conexão que leva o aviso, só atualiza a linha da " +
+      "organização pedida e recusa quem ainda não tem configuração. Prova: " +
+      "tests/invariants/aviso-de-agendamento-por-modelo-escrita.test.ts.",
   },
   {
     fn: "fn_definir_aviso_de_agendamento(uuid,boolean,uuid,text,boolean,boolean,text)",
@@ -557,6 +592,9 @@ describe("varredura: SECURITY DEFINER de public não fica exposta", () => {
     const escrita = [
       "public.fn_upsert_wa_contact(uuid, text, text, text, text, text)",
       "public.fn_upsert_wa_conversation(uuid, uuid, uuid)",
+      "public.fn_conexao_nova_herda_configuracao(uuid, uuid)",
+      "public.fn_conexao_nova_copia_a_sessao(uuid, uuid, uuid)",
+      "public.fn_conversa_da_conexao_que_voltou(uuid, uuid, uuid)",
       "public.fn_mark_conversation_message(uuid, text, text, timestamptz)",
       "public.fn_publish_ai_agent_version(uuid, uuid, uuid)",
       "public.activate_kb_version(uuid, uuid)",

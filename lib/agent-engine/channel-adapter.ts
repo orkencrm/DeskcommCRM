@@ -1,10 +1,12 @@
 import type { FormatoDaVoz } from '@/lib/ai/voz/formato';
+import type { MotivoDaVoz } from '@/lib/ai/voz/motivo';
 import type { AgentOperationContext } from '@/lib/ai/agents/operation';
 import type { JobClaim } from './queue/claim';
 // Tipo SÓ (erased no build): o vocabulário de mídia do passo automático vem da
 // régua única (`lib/messaging/media/midia-com-legenda.ts`) — e é `import type`
 // para este contrato continuar puro, sem dependência de runtime.
 import type { TipoDeMidiaComLegenda } from '@/lib/messaging/media/midia-com-legenda';
+import type { TipoDaMidiaEnviada } from '@/lib/messaging/media/enviar-como';
 /**
  * Contrato agnóstico de canal (F2-25; blueprint risco nº 1 + veredito executivo).
  *
@@ -66,6 +68,7 @@ export interface ChannelSendInput {
    */
   voz?: {
     textoOriginal: string;
+    motivo: MotivoDaVoz;
     apiKey: string;
     voiceId: string;
     modelId?: string;
@@ -101,7 +104,14 @@ export interface ChannelSendInput {
         /** Nome do documento para o cliente; ausente = o basename do arquivo. */
         filename?: string;
       }
-    | { url: string; mime: string; type: TipoDeMidiaComLegenda };
+    | {
+        url: string;
+        mime: string;
+        /** `sticker` só quando o passo pediu figurinha (`aplicarEnviarComo`). */
+        type: TipoDaMidiaEnviada;
+        /** Vídeo como nota de vídeo (o "vídeo bolinha"); o canal decide se honra. */
+        comoNotaDeVideo?: true;
+      };
   /**
    * O material da empresa que ESTA mensagem carrega (#4129), quando houver.
    *
@@ -111,6 +121,11 @@ export interface ChannelSendInput {
    * ainda envia a mensagem — degrada, não quebra.
    */
   materialId?: string;
+  /**
+   * A cobrança que ESTA mensagem entrega (ADR-0009): vira o ponteiro no `metadata`
+   * da linha, de onde a conversa desenha o cartão. Só o servidor a preenche.
+   */
+  cobrancaId?: string;
   /**
    * A mensagem que ESTA resposta CITA (#4880, ponto 2) — o NOSSO id
    * (`messages.id`), não o do provider.
@@ -143,9 +158,10 @@ export type ChannelSendResult =
   /**
    * o canal registrou a mensagem como falha. `permanente` = recusa definitiva
    * deste conteúdo (4xx do provedor): o turno encerra sem retry. Ausente/false =
-   * transitória: o retry consome tentativa, como sempre.
+   * transitória: o retry consome tentativa, como sempre. `incerto` (sempre com
+   * `permanente`) = o canal não confirmou e a mensagem pode ter saído.
    */
-  | { kind: 'failed'; idempotencyKey: string; messageId: string | null; permanente?: boolean }
+  | { kind: 'failed'; idempotencyKey: string; messageId: string | null; permanente?: boolean; incerto?: true }
   /** transporte/tool indisponível (transiente) — o job re-tenta com a MESMA key */
   | { kind: 'unavailable'; reason: string };
 

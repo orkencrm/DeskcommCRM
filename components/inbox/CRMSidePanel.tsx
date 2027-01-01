@@ -7,6 +7,8 @@ import { AcervoSearch } from "./AcervoSearch";
 import { LeadEnrichment } from "./LeadEnrichment";
 import { AnuncioDoContato, type AnuncioDeOrigem, type AnuncioMaisRecente } from "./AnuncioDoContato";
 import { UltimasComprasDoContato } from "@/components/contacts/UltimasCompras";
+import { CobrancasDoCliente } from "@/components/pagamentos/CobrancasDoCliente";
+import { HospedagemDoContato } from "./HospedagemDoContato";
 import type { ProspectEnrichment } from "@/lib/prospecting/schema";
 import type { PersonalizacaoProspeccao } from "@/lib/prospecting/personalizar";
 import type { SituacaoDaRecusaDeOfertas } from "@/lib/lgpd/sem-interesse";
@@ -479,9 +481,9 @@ function EtiquetasDoNegocio({ tags }: { tags: string[] | null | undefined }) {
   if (!tags || tags.length === 0) return null;
   return (
     <div data-testid="inbox-lead-tags" className="flex flex-wrap items-center gap-1 pt-0.5">
-      <span className="text-[10px] text-muted-foreground">{t("Tags do negócio")}:</span>
+      <span className="text-xs text-muted-foreground">{t("Tags do negócio")}:</span>
       {tags.map((tag) => (
-        <ChipDeEtiqueta key={tag} tag={tag} className="h-4 px-1.5 text-[10px]" />
+        <ChipDeEtiqueta key={tag} tag={tag} className="h-4 px-1.5 text-xs" />
       ))}
     </div>
   );
@@ -521,6 +523,13 @@ function InboxLeadEditor({
    * mesma tela de antes. `sufixo` entra traduzido porque a frase é da tela, e a
    * regra de qual texto cabe em qual periodicidade é do módulo puro.
    */
+  /**
+   * O valor ÚNICO, na mesma régua da mensalidade: a moeda escolhe a escrita
+   * (lib/money.ts; doc 597). O `formatMoney` local escrevia sempre em pt-BR, e a
+   * linha saía `US$ 1.234,56 + $1,234.56/mês`.
+   */
+  const valorUnicoDoNegocio = (l: LeadRow) =>
+    l.value_cents == null ? "—" : formatValorDoNegocio(l.value_cents, l.currency ?? MOEDA_PADRAO);
   const recorrenteDoNegocio = (l: LeadRow) =>
     rotuloDaRecorrencia(l.recurring_value_cents, l.recurring_period, l.currency ?? "BRL", {
       sufixo: t("/mês"),
@@ -549,7 +558,7 @@ function InboxLeadEditor({
                     {ondeEstaOLead(l)}
                   </div>
                   <div className="text-muted-foreground">
-                    {status(l)} · {formatMoney(l.value_cents, l.currency)}
+                    {status(l)} · {valorUnicoDoNegocio(l)}
                     {/* A MENSALIDADE ao lado do valor único (fatia 1 da #3602):
                         os dois aparecem, e o negócio de valor único fica sem
                         este trecho — nada de "/mês" inventado. */}
@@ -573,7 +582,7 @@ function InboxLeadEditor({
               negócio, que antes não mostrava valor nenhum no painel (fatia 1
               da #3602: quem atende precisa ver o contrato sem abrir o quadro). */}
           <p data-testid="inbox-lead-unico-valor">
-            {formatMoney(ativo.value_cents, ativo.currency)}
+            {valorUnicoDoNegocio(ativo)}
             {recorrenteDoNegocio(ativo) && <> + {recorrenteDoNegocio(ativo)}</>}
           </p>
           <p className={CLASSES_DE_ONDE_ESTA} title={ondeEstaOLead(ativo)}>
@@ -620,7 +629,7 @@ function InboxLeadEditor({
         leadId={ativo.id}
         pipelineId={ativo.pipeline_id}
         fieldDefs={ativo.field_defs ?? []}
-        valores={ativo.custom_fields ?? {}}
+        valores={ativo.custom_fields}
         onSalvo={onSalvo}
       />
       {/* Tudo que é FUNIL fica acima (etapa, abrir, levar, campos); o VALOR do
@@ -894,7 +903,7 @@ function EtapaDoNegocio({
           {t("Etapa do funil")}
         </label>
         {dias !== null && (
-          <span className="text-[11px] text-text-muted" title={t("Dias na etapa atual")} data-testid="inbox-dias-na-etapa">
+          <span className="text-xs text-text-muted" title={t("Dias na etapa atual")} data-testid="inbox-dias-na-etapa">
             {dias === 1 ? t("1 dia") : t("{n} dias").replace("{n}", String(dias))}
           </span>
         )}
@@ -1020,15 +1029,23 @@ function CamposDoFunil({
   leadId: string;
   pipelineId: string;
   fieldDefs: CustomFieldDef[];
-  valores: Record<string, unknown>;
+  valores: Record<string, unknown> | null;
   onSalvo: () => void;
 }) {
   const t = useT();
   const edit = useEditLead(pipelineId);
-  const [customFields, setCustomFields] = useState(valores);
-  // A RÉGUA do diff (issue #2132): o valor carregado quando o painel abriu.
-  // Só o que a pessoa mudar daqui vai viajar — o merge é do servidor.
-  const [camposCarregados, setCamposCarregados] = useState(valores);
+  const [customFields, setCustomFields] = useState(valores ?? {});
+  const [camposCarregados, setCamposCarregados] = useState(valores ?? {});
+  const [valoresRecebidos, setValoresRecebidos] = useState(valores);
+
+  // A summary refresh can include edits by another operator or the agent.
+  // Adopt the latest saved values while keeping the fields edited here (#2132).
+  if (valoresRecebidos !== valores) {
+    const draft = soChavesAlteradas(camposCarregados, customFields);
+    setValoresRecebidos(valores);
+    setCamposCarregados(valores ?? {});
+    setCustomFields({ ...valores, ...draft });
+  }
 
   if (fieldDefs.length === 0) {
     return <p className="text-xs text-muted-foreground">{t("Este funil não tem campos extras.")}</p>;
@@ -1038,9 +1055,9 @@ function CamposDoFunil({
     const payload = soChavesAlteradas(camposCarregados, customFields);
     try {
       await edit.mutateAsync({ leadId, patch: { custom_fields: payload } });
-      // O que acabou de gravar vira a nova régua: o próximo salvamento não
-      // reenvia este, e uma limpeza alheia no intervalo não é atropelada.
-      setCamposCarregados({ ...customFields });
+      // Only advance the baseline for the submitted fields. A refresh or
+      // further edits may have arrived while the save was in flight.
+      setCamposCarregados((current) => ({ ...current, ...payload }));
       toast.success(t("Campos atualizados"));
       onSalvo();
     } catch {
@@ -1126,6 +1143,9 @@ export function CRMSidePanel({
   modulosIniciais,
 }: Props) {
   const { user, activeOrg } = useAuth();
+  // As capacidades da organização decidem os blocos de módulo opcional
+  // (`CAPACIDADE_DO_MODULO`): sem `hotelaria`, nem o bloco nem o diálogo o mostram.
+  const capacidades = useMemo(() => activeOrg?.capacidades_ligadas ?? [], [activeOrg?.capacidades_ligadas]);
   const readonly = user.support?.access_mode === "support_readonly";
   // Criar tarefa é `agent`+ (a rota cobra `requireRole("agent")`): a MESMA régua
   // da tela de Tarefas (`app/app/tasks/page.tsx`). `readonly` sozinho deixava o
@@ -1468,7 +1488,11 @@ export function CRMSidePanel({
         </h3>
         <Card className="mt-2 space-y-2 p-3 text-sm">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="font-medium">{displayName}</div>
+            {/* Nome longo sem espaço (#6269): o aside não rola mais para o lado,
+                então o nome trunca com reticências e o `title` guarda o inteiro. */}
+            <div className="min-w-0 truncate font-medium" title={displayName}>
+              {displayName}
+            </div>
             {/*
               O TIPO DO CONTATO (issue 3005, fatia 1): lido da COLUNA
               (`contacts.contact_type`, migration 0763), nunca da etiqueta
@@ -1589,7 +1613,7 @@ export function CRMSidePanel({
           {tags.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {tags.map((tag) => (
-                <ChipDeEtiqueta key={tag} tag={tag} className="h-4 px-1.5 text-[10px]" />
+                <ChipDeEtiqueta key={tag} tag={tag} className="h-4 px-1.5 text-xs" />
               ))}
             </div>
           )}
@@ -1619,7 +1643,7 @@ export function CRMSidePanel({
             {readonly ? (
               <div className="flex flex-wrap gap-1">
                 {(conversation.tags ?? []).map((tag) => (
-                  <ChipDeEtiqueta key={tag} tag={tag} className="h-4 px-1.5 text-[10px]" />
+                  <ChipDeEtiqueta key={tag} tag={tag} className="h-4 px-1.5 text-xs" />
                 ))}
               </div>
             ) : (
@@ -1765,6 +1789,7 @@ export function CRMSidePanel({
     followup: contactId && !contact?.is_anonymized ? (
       <>
         <FollowupDoContato
+          key={contactId}
           contactId={contactId}
           conversationId={conversation?.id ?? null}
           somenteLeitura={Boolean(user.support)}
@@ -1837,9 +1862,18 @@ export function CRMSidePanel({
     compras: contactId && !contact?.is_anonymized ? (
       <>
         <UltimasComprasDoContato contactId={contactId} />
+        {/* ponytail: as cobranças moram no bloco das compras; id próprio na lateral se alguém pedir para mover só uma. */}
+        <CobrancasDoCliente contactId={contactId} />
         <Separator />
       </>
     ) : null,
+
+    /* HOSPEDAGEM (módulo opcional Hotelaria, T7): a estadia do contato. O bloco
+       some sozinho sem a capacidade `hotelaria` — o Separator vai junto. */
+    hospedagem:
+      contactId && !contact?.is_anonymized && capacidades.includes("hotelaria") ? (
+        <HospedagemDoContato contactId={contactId} comSeparador />
+      ) : null,
 
     pedidos: (
       <>
@@ -1940,7 +1974,7 @@ export function CRMSidePanel({
   };
 
   return (
-    <aside className="flex h-full flex-col gap-4 overflow-y-auto border-l border-border bg-background p-4">
+    <aside className="flex h-full min-w-0 flex-col gap-4 overflow-x-hidden overflow-y-auto border-l border-border bg-background p-4">
       {/* A FAIXA DO ALTO (#3004/#3008): o recolher do painel, no mesmo lugar do
           recolher do menu da esquerda, e o botão que abre a personalização da
           lateral. `sticky` para não rolar para fora com o conteúdo, e o
@@ -1964,7 +1998,7 @@ export function CRMSidePanel({
             className="flex items-center justify-between gap-2 border-b border-border py-1"
             data-testid="inbox-cabecalho-do-painel"
           >
-            <DialogoDosModulos modulos={modulos} onSalvos={setModulos} />
+            <DialogoDosModulos modulos={modulos} capacidades={capacidades} onSalvos={setModulos} />
             {onAlternarRecolhido ? (
               <BotaoDeRecolherDoPainel recolhido={false} onAlternar={onAlternarRecolhido} />
             ) : (
