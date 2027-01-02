@@ -26821,7 +26821,6 @@ export const DICIONARIO: Traducoes = {
     es: "Desactivado: la pantalla de duplicados muestra solo los motivos fuertes: teléfono, correo y {documento}.",
   },
   "Mensagem pronta antes da IA falar": { es: "Mensaje listo antes de que hable la IA" },
-  "Ligada": { es: "Activada" },
   "O que a mensagem pronta diz": { es: "Lo que dice el mensaje listo" },
   "Manda um resumo em texto se o cliente não responder": { es: "Envía un resumen en texto si el cliente no responde" },
   "Minutos de espera até o resumo": { es: "Minutos de espera hasta el resumen" },
