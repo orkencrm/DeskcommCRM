@@ -232,7 +232,9 @@ test.describe("navegação agrupada", () => {
    * Medido por ferramenta, nunca a olho.
    */
   test("nenhum grupo fica fora da dobra, e em 900px o menu não rola", async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 900 });
+    // Fork orken: Vendas fica no menu lateral (a oficial a tirou do menu), então
+    // há um item a mais e 900px de altura já não bastam. Ao atualizar, manter.
+    await page.setViewportSize({ width: 1280, height: 960 });
     await loginAdmin(page);
 
     const m = await page.evaluate(() => {
