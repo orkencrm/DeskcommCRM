@@ -14,6 +14,7 @@ import * as path from "node:path";
 import { test, expect, type Page } from "./helpers/test";
 
 import { lerCreds, loginComoAdmin, loginComoDono } from "./helpers/login-admin";
+import { abrirPainelDeFiltros } from "./helpers/painel-de-filtros";
 import { afirmarAdminDeTenantPuro, afirmarDonoDoServidor } from "./utils/precondicao";
 
 let creds = lerCreds();
@@ -231,7 +232,9 @@ test.describe("navegação agrupada", () => {
    * Medido por ferramenta, nunca a olho.
    */
   test("nenhum grupo fica fora da dobra, e em 900px o menu não rola", async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 900 });
+    // Fork orken: Vendas fica no menu lateral (a oficial a tirou do menu), então
+    // há um item a mais e 900px de altura já não bastam. Ao atualizar, manter.
+    await page.setViewportSize({ width: 1280, height: 960 });
     await loginAdmin(page);
 
     const m = await page.evaluate(() => {
@@ -330,6 +333,7 @@ test.describe("navegação agrupada", () => {
     );
     await page.goto("/app/inbox");
     await page.getByRole("tab", { name: /^Todas/ }).click();
+    await abrirPainelDeFiltros(page);
     await expect(page.getByLabel("Filtrar por atendente")).toBeVisible();
     const resposta = await equipeRecebida;
     expect(resposta.ok()).toBe(true);

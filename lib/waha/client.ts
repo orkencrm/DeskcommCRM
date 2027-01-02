@@ -260,7 +260,7 @@ const sessionSnapshotSchema = z.object({
 }).passthrough();
 
 export type WahaSessionSnapshot = z.infer<typeof sessionSnapshotSchema>;
-type SessionOperation = "create" | "start" | "stop" | "logout" | "delete";
+type SessionOperation = "create" | "start" | "restart" | "stop" | "logout" | "delete";
 
 /**
  * Um contato do aparelho, como o `GET /api/contacts/all` devolve (doc do WAHA,
@@ -303,6 +303,85 @@ export class WahaSessionError extends Error {
     super(`waha_${operation}_${httpStatus}`);
     this.name = "WahaSessionError";
   }
+}
+
+/**
+ * A recusa do ENVIO pelo WhatsApp, com o código que vem no CORPO.
+ *
+ * Os três envios (`sendMessage`, `sendContactVcard`, `sendMedia`) respondem 500
+ * quando o WhatsApp recusa, e o número do erro NÃO está no status HTTP — está
+ * no corpo (`{"exception":{"message":"2 UNKNOWN: server returned error 463"}}`,
+ * como a documentação do WAHA mostra em `overview/how-to-avoid-blocking`).
+ * Lançar só `waha_500`, como se fazia aqui, apagava a única informação que separa "o número foi restrito a
+ * contatos novos" de "o serviço caiu": a primeira não melhora reconectando — e
+ * é o que piora o quadro —, a segunda sim.
+ *
+ * `message` continua `waha_<status>` porque é isso que os leitores de hoje
+ * procuram (`statusHttpDoErroWaha`); o código do WhatsApp viaja em campo
+ * próprio, para quem sabe o que ele significa (`restricaoDaRecusaDoEnvio` em
+ * `../channels/adapters/waha.ts`).
+ */
+export class RecusaDoEnvioDoWhatsapp extends Error {
+  constructor(
+    public readonly httpStatus: number,
+    /** O código que o WhatsApp devolveu no corpo (463, 475…), quando há. */
+    public readonly codigo: number | null,
+    /**
+     * O WAHA quebrou sem dizer que o WhatsApp recusou: a mensagem pode ter
+     * saído (`envioFicouIncerto`). Decidido em `recusaDoEnvio`.
+     */
+    public readonly respostaIncerta: boolean = false,
+  ) {
+    super(`waha_${httpStatus}`);
+    this.name = "RecusaDoEnvioDoWhatsapp";
+  }
+}
+
+/** O `server returned error <código>` do corpo — a forma medida do WAHA. */
+const CODIGO_NO_CORPO = /server returned error\s+(\d{1,4})/i;
+
+/**
+ * O código do WhatsApp lido do corpo da recusa, ou `null`.
+ *
+ * Puro e exportado porque é ele que carrega a diferença entre "contato novo
+ * bloqueado" (463), "cota de contatos novos esgotada" (475) e qualquer outro
+ * 500 do transporte — e um leitor desses merece caso próprio.
+ */
+export function codigoDaRecusaNoCorpo(corpo: string): number | null {
+  const achado = CODIGO_NO_CORPO.exec(corpo);
+  return achado ? Number(achado[1]) : null;
+}
+
+/**
+ * Os textos de 5xx que PROVAM que nada saiu: a sessão não existe ou não tem
+ * aparelho, ou o processo do motor não atendeu.
+ *
+ * "websocket not connected" e "Connection Closed" ficam FORA de propósito: o
+ * motor GOWS também devolve o primeiro depois de já ter mandado a mensagem e
+ * perdido a conexão esperando o recibo.
+ */
+const NADA_SAIU =
+  /session (?:is )?not (?:found|started)|doesn't contain a device JID|No connection established|ECONNREFUSED/i;
+
+/**
+ * A resposta de erro de um ENVIO, com o código do WhatsApp lido do CORPO.
+ *
+ * Num 5xx o padrão é a DÚVIDA: o WAHA devolve 500 também quando a conexão cai ou
+ * o tempo acaba DEPOIS de a mensagem sair. Só provam o contrário o código do
+ * WhatsApp, um texto de `NADA_SAIU` e o 503 (o serviço não atendeu o pedido).
+ *
+ * `res.text()` num `!res.ok` é leitura única e barata — o corpo do erro do WAHA
+ * é um JSON curto. Falha ao ler o corpo não impede a recusa: o erro sai com
+ * `codigo: null` (o envio não deixa de falhar por causa do diagnóstico).
+ */
+export async function recusaDoEnvio(res: Response): Promise<RecusaDoEnvioDoWhatsapp> {
+  const corpo = await res.text().catch(() => "");
+  const codigo = codigoDaRecusaNoCorpo(corpo);
+  return new RecusaDoEnvioDoWhatsapp(
+    res.status,
+    codigo,
+    res.status >= 500 && res.status !== 503 && codigo === null && !NADA_SAIU.test(corpo),
+  );
 }
 
 const errorEnvelope = z.object({ statusCode: z.number(), error: z.string(), message: z.string() });
@@ -520,6 +599,33 @@ export class WahaClient {
     throw new WahaSessionError(operation, res.status);
   }
 
+  /**
+   * Reinicia a sessão SEM deslogar e SEM pedir QR (#5557).
+   *
+   * `POST /api/sessions/{name}/restart` é a operação que a issue mediu como a
+   * que destrava a sessão que diz `WORKING` e está muda: as credenciais moram
+   * no volume, então o transporte sobe de novo sem novo pareamento. É diferente
+   * de `stopSession` (que a deixa parada) e de `logoutSession` (que descarta a
+   * credencial e exige o celular).
+   *
+   * Mesmo contrato dos vizinhos: mesma base, mesmos headers, mesma pós-condição
+   * verificada por GET. Não aceita parâmetro extra — o restart do WAHA não tem
+   * corpo além do vazio.
+   */
+  async restartSession(name: string): Promise<WahaSessionSnapshot> {
+    const res = await this.fetchComTeto(`${this.baseUrl}/api/sessions/${encodeURIComponent(name)}/restart`, {
+      method: "POST",
+      headers: { "X-Api-Key": this.apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) throw new WahaSessionError("restart", res.status);
+    const session = await this.sessionAfter(name, "restart", res.status);
+    if (!session || !["STARTING", "WORKING", "SCAN_QR_CODE"].includes(session.status) || !(await this.compatibleSession(session))) {
+      throw new WahaSessionError("restart", res.status);
+    }
+    return session;
+  }
+
   async stopSession(name: string): Promise<void> {
     return this.finishSession(name, "stop");
   }
@@ -707,6 +813,36 @@ export class WahaClient {
     if (!res.ok) throw new Error(`waha_group_participants_${res.status}`);
     const bruto: unknown = await res.json().catch(() => null);
     return lerParticipantesDoGrupo(bruto);
+  }
+
+  /**
+   * Lê o filtro de grupos da sessão. SÓ LEITURA — nunca escreve.
+   *
+   * Existe porque `GET /groups` vazio tem DUAS causas: o número não está em
+   * grupo nenhum, ou a sessão está com `ignore.groups` ligado e o NOWEB não
+   * popula o store de onde a lista sai (#5365). Sem esta leitura a tela não
+   * tem como distinguir as duas e acaba culpando o número.
+   *
+   * `null` = não deu para ler (WAHA fora do ar, resposta sem identidade):
+   * "não sei" NUNCA vira "o filtro está desligado", senão a tela voltaria a
+   * afirmar ausência sem prova.
+   */
+  async lerFiltroDeGrupos(name: string): Promise<{ ignoreGroups: boolean; storeEnabled: boolean } | null> {
+    const url = `${this.baseUrl}/api/sessions/${encodeURIComponent(name)}`;
+    try {
+      const res = await this.fetchComTeto(url, { headers: { "X-Api-Key": this.apiKey } });
+      if (!res.ok) return null;
+      const parsed = sessionSnapshotSchema.safeParse(await res.json().catch(() => null));
+      if (!parsed.success || parsed.data.name !== name) return null;
+      const ignore = parsed.data.config?.ignore;
+      const ignoreGroups =
+        typeof ignore === "object" && ignore !== null && !Array.isArray(ignore)
+          ? (ignore as Record<string, unknown>).groups === true
+          : false;
+      return { ignoreGroups, storeEnabled: storeDaSessao(parsed.data.config)?.enabled === true };
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -1007,12 +1143,21 @@ export class WahaClient {
     return this.finishSession(name, "delete");
   }
 
-  async getSessionQr(name: string): Promise<{ qr?: string; status: string }> {
+  /**
+   * `GET /api/sessions/{name}` — o QR (quando há) e o RETRATO do aparelho.
+   *
+   * `me` sai cru (`unknown`) porque é nele que vêm `reachoutTimelock` e
+   * `messageCapping`, os dois sinais de restrição a contatos novos (#5891).
+   * Quem os interpreta é `lerRestricaoDoNumero` (`./restricao-do-numero.ts`) —
+   * uma regra só, compartilhada com o `session.status` do webhook, que entrega
+   * os mesmos campos em `payload.data`.
+   */
+  async getSessionQr(name: string): Promise<{ qr?: string; status: string; me?: unknown }> {
     const res = await this.fetchComTeto(`${this.baseUrl}/api/sessions/${encodeURIComponent(name)}`, {
       headers: { "X-Api-Key": this.apiKey },
     });
     if (!res.ok) throw new Error(`waha_${res.status}`);
-    return (await res.json()) as { qr?: string; status: string };
+    return (await res.json()) as { qr?: string; status: string; me?: unknown };
   }
 
   /**
@@ -1155,6 +1300,8 @@ export class WahaClient {
     text: string,
     replyTo?: string | null,
     mentions?: readonly string[] | null,
+    /** Id gerado por nós ANTES do envio (`id` do WAHA, "Pre-generated message id"). */
+    id?: string | null,
   ): Promise<unknown> {
     const res = await this.fetchComTeto(`${this.baseUrl}/api/sendText`, {
       method: "POST",
@@ -1172,9 +1319,11 @@ export class WahaClient {
         text,
         ...(replyTo ? { reply_to: replyTo } : {}),
         ...(mentions?.length ? { mentions: [...mentions] } : {}),
+        ...(id ? { id } : {}),
       }),
     });
-    if (!res.ok) throw new Error(`waha_${res.status}`);
+    // `recusaDoEnvio` lê o CORPO: é lá que o código do WhatsApp (463/475) vem.
+    if (!res.ok) throw await recusaDoEnvio(res);
     return res.json();
   }
 
@@ -1407,6 +1556,23 @@ export class WahaClient {
     return contatos;
   }
 
+  /**
+   * Uma mensagem pelo id, ou `null` quando o canal não a tem.
+   *
+   * No NOWEB a leitura vem do acervo local: com "Guardar histórico" desligado o
+   * WAHA responde 400, e isso LANÇA — "não sei" não é "não existe".
+   */
+  async mensagemPorId(session: string, chatId: string, id: string): Promise<unknown | null> {
+    const res = await this.fetchComTeto(
+      `${this.baseUrl}/api/${encodeURIComponent(session)}/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(id)}?downloadMedia=false`,
+      { headers: { "X-Api-Key": this.apiKey } },
+      5_000,
+    );
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`waha_${res.status}`);
+    return res.json().catch(() => null);
+  }
+
   async sendContactVcard(
     session: string,
     chatId: string,
@@ -1416,6 +1582,7 @@ export class WahaClient {
       whatsappId: string;
       vcard: string;
     }>,
+    id?: string | null,
   ): Promise<unknown> {
     const res = await this.fetchComTeto(`${this.baseUrl}/api/sendContactVcard`, {
       method: "POST",
@@ -1423,10 +1590,10 @@ export class WahaClient {
         "X-Api-Key": this.apiKey,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ session, chatId, contacts }),
+      body: JSON.stringify({ session, chatId, contacts, ...(id ? { id } : {}) }),
     });
     if (!res.ok) {
-      throw new Error(`waha_${res.status}`);
+      throw await recusaDoEnvio(res);
     }
     return res.json();
   }
@@ -1446,7 +1613,7 @@ export class WahaClient {
       body: JSON.stringify({ session, chatId, ...plan.payload }),
     }, TETO_DE_MIDIA_MS);
     if (!res.ok) {
-      throw new Error(`waha_${res.status}`);
+      throw await recusaDoEnvio(res);
     }
     return res.json();
   }

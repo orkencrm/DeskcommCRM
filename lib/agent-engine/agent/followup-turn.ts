@@ -1,8 +1,9 @@
-import {claimOfJob,type JobClaim} from "../queue/claim";
-import {resultadoDoEnvioDoFollowup} from "../edge/crm/send-ledger";
+import {carimboExigido,claimOfJob,type JobClaim} from "../queue/claim";
+import {MOTIVO_DA_JANELA_DE_24H_FECHADA,MOTIVO_DO_ENVIO_INCERTO,resultadoDoEnvioDoFollowup} from "../edge/crm/send-ledger";
 import { parseServiceBoundary } from "@/lib/atendimento/fronteira";
 import { requireCurrentServiceBoundary } from "@/lib/atendimento/fronteira-server";
 import { falasDaEquipeNoFim, ultimaFalaEDaEquipe } from "@/lib/escalacao/fala-da-equipe";
+import { TIPOS_QUE_NAO_SAO_FALA } from "@/lib/escalacao/devolucao-ao-rodizio";
 import { OrgNaoOperanteError } from "@/lib/organizacao/operante";
 /**
  * Handler do job `followup_turn` (F3-03; blueprint 1.3) — a peça BUILD da
@@ -45,9 +46,17 @@ import { applySendOutcome } from '../edge/crm/send-message';
 import { runBeforeSend } from '../guardrails/before-send';
 import { definicaoNaConexao } from '@/lib/channels/linha-do-espelho';
 import { aJanelaRegulatoriaSeAplica, estadoDaJanela } from '@/lib/channels/janela';
+import { capacidadesDeMidiaDoCanal, type ChannelCapabilities } from '@/lib/channels/capabilities';
 import { renderTemplateBody } from '@/lib/channels/meta/render-template';
 import { contextoDoContato, renderizarTextoDeFollowup } from '@/lib/automation/texto-do-followup';
-import type { TipoDeMidiaComLegenda } from '@/lib/messaging/media/midia-com-legenda';
+import {
+  aplicarEnviarComo,
+  midiaAceitaLegenda,
+  MODOS_DE_ENVIAR_COMO,
+  tipoDoEnvioNoCanal,
+  type EnviarComo,
+  type TipoDaMidiaEnviada,
+} from '@/lib/messaging/media/enviar-como';
 import {
   assinadorDoStorage,
   bolhasDoPasso,
@@ -81,6 +90,7 @@ import { AgendaPuladoError, MOTIVO_DO_PULO, decidirNoEnvio } from '@/lib/agenda/
 import { escolhaDoFluxoPg } from '@/lib/agenda/escolha-no-envio-leitura';
 import { protecaoAgendaPg } from '@/lib/agenda/protecao-followup';
 import { aplicarPessoaNoComandoAoTurno } from '@/lib/followup/pessoa-no-comando-no-turno';
+import { desfechoDoVetoNoWorker } from '@/lib/followup/desfecho-do-veto';
 import { liberaEnvioComODono } from '@/lib/followup/envio-com-o-dono';
 import { fusoDaOrganizacao } from './fuso-da-org';
 import {
@@ -174,6 +184,8 @@ export const followupTurnPayloadSchema = z
      * antigos seguem válidos.
      */
     fixed_media_url: z.string().url().max(2000).optional(),
+    /** COMO o anexo aparece no WhatsApp (figurinha / nota de vídeo). Ausente nos jobs antigos. */
+    fixed_enviar_como: z.enum(MODOS_DE_ENVIAR_COMO).optional(),
     /**
      * #5277 (item 1) — o arquivo subido PELA TELA do passo, como caminho do
      * bucket privado. Assinado no ENVIO (`resolverMidiaDoPasso`), nunca no
@@ -722,6 +734,7 @@ export function createFollowupTurnHandler(deps: FollowupTurnDeps) {
           fixedVariacoes: payload.fixed_variacoes,
           fixedMediaUrl: payload.fixed_media_url,
           fixedMediaStoragePath: payload.fixed_media_storage_path,
+          fixedEnviarComo: payload.fixed_enviar_como,
           templateId: payload.template_id,
           templateValues: payload.template_values,
           fallbackTemplateId: payload.fallback_template_id,
@@ -788,10 +801,11 @@ export function createFollowupTurnHandler(deps: FollowupTurnDeps) {
  * quem recebe precisa dele: sem a data, "adiado" e "some" são a mesma coisa
  * para o enrollment.
  */
+// `reason` do `skipped` só quando a causa tem frase própria; sem ela, vale o texto genérico.
 type EnvioFixoDesfecho =
   | { kind: "sent" }
   | { kind: "deferred"; until: Date; reason: string; janelaRegulatoria: boolean }
-  | { kind: "skipped" };
+  | { kind: "skipped"; reason?: string };
 
 /** Quantas mensagens do fim da conversa o turno de retomada lê para achar as falas da equipe. */
 const FALAS_DA_EQUIPE_LIDAS = 8;
@@ -866,13 +880,16 @@ async function runRetomadaAoDevolver(
     media_storage_path: string | null;
     media_derived_text: string | null;
   }>(
-    `select direction, sent_via, type, body, media_url, media_storage_path, media_derived_text
+    `select direction, sent_via, type, body, media_url, media_storage_path, media_derived_text, metadata
        from messages
       where organization_id = $1 and conversation_id = $2
         and coalesce(metadata->>'dispatch_mode', '') <> 'institutional'
+        -- Reação e aviso de sistema não são fala (#6303): a régua do rodízio, a
+        -- mesma que \`ultimaMensagem\` usa ao enfileirar este turno.
+        and type <> all($4::text[])
       order by coalesce(sent_at, created_at) desc, created_at desc, id desc
       limit $3`,
-    [target.tenantId, target.conversationId, FALAS_DA_EQUIPE_LIDAS],
+    [target.tenantId, target.conversationId, FALAS_DA_EQUIPE_LIDAS, [...TIPOS_QUE_NAO_SAO_FALA]],
   );
   if (!ultimaFalaEDaEquipe(rows[0])) {
     runLog.info('retomada no-op — a última fala já não é da equipe', {
@@ -936,6 +953,8 @@ async function runFlowDrivenTurn(
     fixedMediaUrl: string | undefined;
     /** #5277 (item 1) — o arquivo do passo subido pela tela, assinado na hora do envio. */
     fixedMediaStoragePath: string | undefined;
+    /** Figurinha / nota de vídeo — COMO o anexo do passo aparece no WhatsApp. */
+    fixedEnviarComo?: EnviarComo | undefined;
     templateId: string | undefined;
     templateValues: VariaveisDoModelo | undefined;
     fallbackTemplateId: string | undefined;
@@ -1094,7 +1113,7 @@ async function runFlowDrivenTurn(
         const reenfileirado = await rescheduleJob(pool, job.id, ctx.workerId, {
           delayMs: decisaoDoModelo.esperaMs,
           reason: 'carência antes do modelo pago: esperando o cliente escrever',
-          acquiredAt: claimOfJob(job)?.acquired_at,
+          acquiredAt: carimboExigido(claimOfJob(job)),
           payloadPatch: rastroDaCarencia({
             esperaMs: decisaoDoModelo.esperaMs,
             agora: clock(),
@@ -1226,7 +1245,7 @@ async function runFlowDrivenTurn(
       if (desfecho.kind === 'sent') {
         await complete(pool, { jobId:job.id,jobClaim:claimOfJob(job), organizationId: target.tenantId, enrollmentId, nodeId, result: { kind: 'sent' } });
       } else if (desfecho.kind === 'skipped') {
-        await complete(pool,{jobId:job.id,jobClaim:claimOfJob(job),organizationId:target.tenantId,enrollmentId,nodeId,result:{kind:'skipped',reason:'O envio foi recusado pelas regras do atendimento.'}});
+        await complete(pool,{jobId:job.id,jobClaim:claimOfJob(job),organizationId:target.tenantId,enrollmentId,nodeId,result:{kind:'skipped',reason:desfecho.reason ?? 'O envio foi recusado pelas regras do atendimento.'}});
       } else {
         await complete(pool,{jobId:job.id,jobClaim:claimOfJob(job),organizationId:target.tenantId,enrollmentId,nodeId,result:{kind:'deferred',until:desfecho.until,reason:desfecho.reason,janelaRegulatoria:desfecho.janelaRegulatoria}});
       }
@@ -1361,7 +1380,8 @@ async function runFlowDrivenTurn(
         candidateText: resposta.body,
         classes,
         ...(input.hint !== undefined ? { hint: input.hint } : {}),
-        ...(deps.knobs.followupAi?.model !== undefined ? { model: deps.knobs.followupAi.model } : {}),
+        // O knob FOLLOWUP_AI_MODEL do `.env`: escolha de quem opera a instalação.
+        ...(deps.knobs.followupAi?.model !== undefined ? { model: deps.knobs.followupAi.model, modeloDoAmbiente: true as const } : {}),
       },
       { ...(deps.registry !== undefined ? { registry: deps.registry } : {}), log: runLog },
     ).catch((erro: unknown) => {
@@ -1406,7 +1426,8 @@ async function runFlowDrivenTurn(
     {
       context: context.context,
       esperas,
-      ...(deps.knobs.followupAi?.model !== undefined ? { model: deps.knobs.followupAi.model } : {}),
+      // O knob FOLLOWUP_AI_MODEL do `.env`: escolha de quem opera a instalação.
+        ...(deps.knobs.followupAi?.model !== undefined ? { model: deps.knobs.followupAi.model, modeloDoAmbiente: true as const } : {}),
     },
     { ...(deps.registry !== undefined ? { registry: deps.registry } : {}), log: runLog, clock },
   );
@@ -1518,7 +1539,14 @@ type PassoSemIa =
   | { tipo: 'recusado'; motivo: string };
 
 /** #2734 — mídia do passo: imagem, vídeo, áudio ou documento, por URL, com o `body` como LEGENDA. */
-export type MidiaComLegenda = { url: string; type: TipoDeMidiaComLegenda; mime: string };
+export type MidiaComLegenda = {
+  url: string;
+  /** `sticker` só quando o passo pediu figurinha (`aplicarEnviarComo`). */
+  type: TipoDaMidiaEnviada;
+  mime: string;
+  /** Vídeo como nota de vídeo (o "vídeo bolinha"). */
+  comoNotaDeVideo?: true;
+};
 
 async function resolveFlowSendBody(
   pool: pg.Pool,
@@ -1534,6 +1562,8 @@ async function resolveFlowSendBody(
     fixedMediaUrl: string | undefined;
     /** #5277 (item 1) — arquivo subido pela tela (`media_storage_path` do nó). */
     fixedMediaStoragePath: string | undefined;
+    /** Figurinha / nota de vídeo — ver `aplicarEnviarComo`. */
+    fixedEnviarComo?: EnviarComo | undefined;
     templateId: string | undefined;
     templateValues: VariaveisDoModelo | undefined;
     voltaIndex: number | undefined;
@@ -1581,10 +1611,13 @@ async function resolveFlowSendBody(
       );
       if (!resolvida.ok) return { tipo: 'recusado', motivo: resolvida.motivo };
       if (resolvida.midia === null) return { tipo: 'texto', body, ...(variacoes ? { variacoes } : {}) };
+      // Figurinha / nota de vídeo: a escolha do passo sobre o arquivo já
+      // classificado. Fora do tipo que descreve, o arquivo sai como antes.
+      const escolha = aplicarEnviarComo(resolvida.midia.type, resolvida.midia.mime, input.fixedEnviarComo);
       return {
         tipo: 'texto',
         body,
-        midias: [resolvida.midia],
+        midias: [{ ...resolvida.midia, ...escolha }],
         ...(variacoes ? { variacoes } : {}),
       };
     }
@@ -1833,6 +1866,29 @@ async function janelaFechada(pool: pg.Pool, target: ReentrySendTarget, agora: Da
 }
 
 /**
+ * O canal desta sessão entrega figurinha e nota de vídeo? Lido do PROVEDOR
+ * (capability), como `janelaFechada`, e pela mesma razão: `tipoDoEnvioNoCanal`
+ * precisa ser aplicado ANTES de decidir se o texto do passo chega ao cliente
+ * (#6279). Falha de leitura responde as duas `false` — o mesmo fail-closed de
+ * `capacidadesDeMidiaDoCanal`, igual ao rebaixamento do handler de envio.
+ */
+async function capacidadesDeMidiaDoNumero(
+  pool: pg.Pool,
+  tenantId: string,
+  channelSessionId: string,
+): Promise<Pick<ChannelCapabilities, "figurinha" | "notaDeVideo">> {
+  try {
+    const { rows } = await pool.query<{ provider: string | null }>(
+      `select s.provider from channel_sessions s where s.organization_id = $1 and s.id = $2 limit 1`,
+      [tenantId, channelSessionId],
+    );
+    return capacidadesDeMidiaDoCanal(rows[0]?.provider);
+  } catch {
+    return { figurinha: false, notaDeVideo: false };
+  }
+}
+
+/**
  * Envia `body` pela cadeia de guardrails, sem LLM. Distingue aceito, adiado e veto terminal.
  *
  * ─── Por que a camada semântica é PARÂMETRO, e não uma decisão só ───────────
@@ -1916,15 +1972,46 @@ async function sendFixedOutbound(
     // contato bloqueado e as janelas continuam valendo (os três primeiros pelo
     // próprio `isLeadInHandoff` + `liberaEnvioComODono`, os demais na cadeia).
     // O veto da IA não é tocado aqui — este caminho só envia texto de operador.
+    const enrollmentId =
+      typeof job.payload.followup_enrollment_id === 'string'
+        ? job.payload.followup_enrollment_id
+        : null;
     const liberado = await liberaEnvioComODono(pool, {
       organizationId: tenantId,
       contactId: leadId,
-      enrollmentId:
-        typeof job.payload.followup_enrollment_id === 'string'
-          ? job.payload.followup_enrollment_id
-          : null,
+      enrollmentId,
     });
     if (!liberado) {
+      // #7434 — o worker usa a MESMA regra pura do cron (`decidirDesfechoDoVeto`):
+      // com `allow` em veto de pessoa o passo adia (nunca cancela); em `ai_opt_out`
+      // ou contato interno encerra com o motivo real do veto.
+      if (enrollmentId !== null) {
+        const desfecho = await desfechoDoVetoNoWorker(
+          pool,
+          { organizationId: tenantId, contactId: leadId, conversationId, enrollmentId },
+          clock(),
+        );
+        runLog.info(
+          'envio fixo bloqueado — desfecho decidido pela política do fluxo e motivo do veto',
+          { kind: job.kind, desfecho: desfecho.kind, reason: desfecho.reason },
+        );
+        if (desfecho.kind === 'deferred') {
+          await rescheduleReentry(pool, {
+            tenantId,
+            leadId,
+            jobId: job.id,
+            at: desfecho.until,
+            payload: job.payload,
+          });
+          return {
+            kind: 'deferred',
+            until: desfecho.until,
+            reason: desfecho.reason,
+            janelaRegulatoria: await janelaRegulatoriaDoCanal(pool, tenantId, channelSessionId),
+          };
+        }
+        return { kind: 'skipped', reason: desfecho.reason };
+      }
       // Três causas no MESMO veto (#2353): handoff humano (`force_human`), a marca
       // permanente "sempre atendimento humano" (`ai_opt_out`) e a etiqueta de
       // contato interno. O texto nomeia as três — dizer só "opt-out" atribuía a
@@ -2000,15 +2087,50 @@ async function sendFixedOutbound(
    *    (`chaveDaCopia`): áudios diferentes com o mesmo texto deixam de colidir,
    *    e o MESMO áudio reenviado continua vetado.
    *
-   * Imagem, vídeo e documento saem COM legenda — nesses o `body` chega ao
+   * Figurinha e nota de vídeo também saem SEM legenda (`sendSticker` só leva o
+   * arquivo; o `sendVideo` com `asNote` vai sem `caption`): valem as mesmas
+   * duas consequências, pela mesma régua (`midiaAceitaLegenda`) — MAS SÓ NO
+   * CANAL QUE AS ENTREGA. Num canal sem a capacidade, `tipoDoEnvioNoCanal`
+   * rebaixa a figurinha a imagem e a nota de vídeo a vídeo comum, os dois COM
+   * legenda: aí o texto chega ao cliente e a chave tem de voltar a ser o texto
+   * (#6279). Por isso a escolha do canal é aplicada AQUI, antes de decidir se o
+   * texto vai ao cliente e antes de montar as bolhas/bolha do envio.
+   *
+   * Imagem, vídeo comum e documento saem COM legenda — nesses o `body` chega ao
    * cliente e o caminho segue exatamente o de antes.
    */
   // As bolhas que o passo vai emitir (a mesma régua do envio, abaixo): o texto
-  // chega ao cliente se alguma bolha o leva fora de um áudio. Modelo aprovado
-  // nunca leva mídia.
+  // chega ao cliente se alguma bolha o leva sem mídia ou numa mídia que aceita
+  // legenda. Modelo aprovado nunca leva mídia.
+  // A escolha do CANAL sobre o arquivo (rebaixa figurinha a imagem e nota de
+  // vídeo a vídeo comum onde ele não entrega as duas) é o que o cliente de fato
+  // recebe — e é só para JULGAR esse recebimento. O envio abaixo segue com as
+  // mídias do passo: o `sendMessageHandler` aplica a mesma régua no fim, e
+  // mexer aqui também alteraria o payload sem necessidade.
   const midiasDoEnvio = modelo === undefined ? (midias ?? []) : [];
-  const textoVaiAoCliente = bolhasDoPasso(body, midiasDoEnvio, textoAntesDoAudio).some(
-    (bolha) => bolha.body.trim() !== '' && bolha.media?.type !== 'audio',
+  const capacidadesDoCanal =
+    midiasDoEnvio.length > 0
+      ? await capacidadesDeMidiaDoNumero(pool, tenantId, channelSessionId)
+      : null;
+  const midiasQueChegamAoCliente =
+    capacidadesDoCanal === null
+      ? midiasDoEnvio
+      : midiasDoEnvio.map((midia) => {
+          const efetivo = tipoDoEnvioNoCanal(
+            midia.type,
+            midia.comoNotaDeVideo,
+            capacidadesDoCanal,
+            midia.mime,
+          );
+          return {
+            url: midia.url,
+            type: efetivo.type,
+            mime: midia.mime,
+            ...(efetivo.comoNotaDeVideo ? { comoNotaDeVideo: true as const } : {}),
+          };
+        });
+  const textoVaiAoCliente = bolhasDoPasso(body, midiasQueChegamAoCliente, textoAntesDoAudio).some(
+    (bolha) => bolha.body.trim() !== '' && (bolha.media === undefined || midiaAceitaLegenda(bolha.media)),
   );
   let corpo = body;
   if (variacoes !== undefined && textoVaiAoCliente) {
@@ -2035,8 +2157,9 @@ async function sendFixedOutbound(
     jobId: job.id,
     channelSessionId,
     body: corpo,
-    // #5475 — só o áudio troca a chave; nos demais a cadeia usa o `body` final.
-    ...(textoVaiAoCliente ? {} : { chaveDeRepeticao: chaveDaCopia({ body: corpo, midia: midiasDoEnvio[0] }) }),
+    // #5475 — quando o texto não sai (áudio, figurinha, nota de vídeo), a chave
+    // é o arquivo; nos demais a cadeia usa o `body` final.
+    ...(textoVaiAoCliente ? {} : { chaveDeRepeticao: chaveDaCopia({ body: corpo, midia: midiasQueChegamAoCliente[0] }) }),
     optedOutThisTurn,
     crmDailyLimit: null,
     now: clock(),
@@ -2051,7 +2174,8 @@ async function sendFixedOutbound(
               pool,
               deps.llmCfg,
               { tenantId, leadId, jobId: job.id },
-              { candidate, ...(deps.knobs.promiseSemantic?.model !== undefined ? { model: deps.knobs.promiseSemantic.model } : {}) },
+              // O knob PROMISE_SEMANTIC_MODEL do `.env`: escolha de quem opera a instalação.
+              { candidate, ...(deps.knobs.promiseSemantic?.model !== undefined ? { model: deps.knobs.promiseSemantic.model, modeloDoAmbiente: true as const } : {}) },
               { ...(deps.registry !== undefined ? { registry: deps.registry } : {}), log: runLog },
             ),
         }
@@ -2103,7 +2227,14 @@ async function sendFixedOutbound(
               ...(modelo !== undefined ? { template: modelo } : {}),
               // #2734/#5277 — a mídia da bolha: o `body` dela é a LEGENDA.
               ...(bolha.media !== undefined
-                ? { media: { url: bolha.media.url, mime: bolha.media.mime, type: bolha.media.type } }
+                ? {
+                    media: {
+                      url: bolha.media.url,
+                      mime: bolha.media.mime,
+                      type: bolha.media.type,
+                      ...(bolha.media.comoNotaDeVideo ? { comoNotaDeVideo: true as const } : {}),
+                    },
+                  }
                 : {}),
             });
             // Bolha que não saiu interrompe a sequência: a próxima tentativa do
@@ -2151,6 +2282,11 @@ async function sendFixedOutbound(
       return adiarPorRepeticao(pool, job, target, runLog, clock, chain.code);
     }
     runLog.info('envio fixo vetado pela cadeia — não re-agendado', { code: chain.code });
+    // A janela de 24 h tem conserto do lado de quem opera (um modelo aprovado no
+    // passo), então o dossiê a nomeia, como já faz com o passo que leva mídia.
+    if (chain.code === 'messaging_window_closed') {
+      return { kind: "skipped", reason: MOTIVO_DA_JANELA_DE_24H_FECHADA };
+    }
     return { kind: "skipped" };
   }
 
@@ -2168,6 +2304,7 @@ async function sendFixedOutbound(
       });
       throw new JobSettledError('envio fixo vetado pelo sink (is_blocked) — job cancelado em definitivo');
     case 'failed':
+      if (outcome.incerto) return { kind: "skipped", reason: MOTIVO_DO_ENVIO_INCERTO };
       throw new Error('envio fixo: CRM marcou o envio como failed — run re-tentado pela fila');
     case 'unavailable':
       throw new Error(`envio fixo: canal indisponível (${outcome.reason}) — run re-tentado pela fila`);

@@ -79,7 +79,6 @@ export const TEXTOS_DO_MOTOR_GRAVADO = {
   "Caso: {texto}": { es: "Caso: {texto}" },
   "Bloqueio: {texto}": { es: "Bloqueo: {texto}" },
   'A pessoa que escalou escreveu: "{texto}"': { es: 'La persona que escaló escribió: "{texto}"' },
-  "O cliente mandou um áudio. A IA parou sem responder.": { es: "El cliente envió un audio. La IA se detuvo sin responder." },
   "Valores e negociação: fora do escopo da IA.": { es: "Precios y negociación: fuera del alcance de la IA." },
   "Resposta comercial barrada; valores e negociação são exclusivos da equipe.": {
     es: "Respuesta comercial bloqueada; los precios y la negociación son exclusivos del equipo.",
@@ -105,4 +104,5 @@ export const TEXTOS_DO_MOTOR_GRAVADO = {
   "Chamada de voz atendida": { es: "Llamada de voz atendida" },
   "Chamada de voz perdida — {motivo}": { es: "Llamada de voz perdida — {motivo}" },
   "Chamada de voz sem resposta — {motivo}": { es: "Llamada de voz sin respuesta — {motivo}" },
+  "O cliente mandou um áudio. A IA parou sem responder.": { es: "El cliente envió un audio. La IA se detuvo sin responder." },
 } as const;

@@ -93,7 +93,9 @@ test.describe("G5-03 — fila com posição + atribuição", () => {
     await expect(queueItem).toBeVisible({ timeout: 15_000 });
     // Fork orken: o padrão da Fila é "Mais recentes" (sem posição). A posição só
     // existe na ordem "Esperando há mais tempo".
-    await page.getByTestId("ordem-da-fila-espera").click();
+    // No computador a ordem é um menu (os dois botões soltos são só do celular).
+    await page.getByTestId("ordem-da-fila-menu").click();
+    await page.getByTestId("ordem-da-fila-menu-espera").click();
     await expect(queueItem.getByText(/^\d+º$/)).toBeVisible();
     await expect(queueItem.getByText(/Aguardando/)).toBeVisible();
     await page.screenshot({

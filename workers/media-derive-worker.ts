@@ -12,11 +12,14 @@ import { provedorDaChamada } from "@/lib/ai/log-invocation";
 import { visaoEmVigor } from "@/lib/ai/pontos/capacidade-em-vigor";
 import { PONTO_TRANSCRICAO_DE_AUDIO, PONTO_VISAO_DE_IMAGEM } from "@/lib/ai/pontos/registro";
 import { costCents, type TokenUsage } from "@/lib/agent-engine/edge/llm/pricing";
+import { centsComDegrau } from "@/lib/ai/custo-escalonado";
 import { custoDoModeloForaDoMotor } from "@/lib/agent-engine/edge/llm/pricing-do-catalogo";
 import { decidirCustoDaChamada, haUsoMedido } from "@/lib/agent-engine/edge/llm/custo-da-chamada";
 import {
   aplicarOrcamento,
   LlmBudgetExceededError,
+  LlmModeloForaDoPlanoError,
+  type EntradaDoGate,
   normalizarErro,
   tetoDeSaida,
   tetoDeSaidaDaOrganizacao,
@@ -35,8 +38,10 @@ import type { EventRow, HandlerResult } from "@/lib/event-log/dispatcher";
 import { deriveMediaText, type DeriveDeps } from "@/lib/messaging/media/derive";
 import { isMediaPathInOrganization } from "@/lib/messaging/media/upload-validation";
 import { MARCADOR_NAO_LIDA, TIPOS_DERIVAVEIS } from "@/lib/messaging/media/derivable";
+import { PROMPT_DA_VISAO } from "@/lib/messaging/media/prompt-de-visao";
 import { deriveVideoText } from "@/lib/messaging/media/video-derive";
 import {
+  PROVEDOR_DE_SERVICO_COMPATIVEL,
   decidirTranscricao,
   type DecisaoDeTranscricao,
   type OrigemDaTranscricao,
@@ -366,7 +371,7 @@ export async function deriveMessageMedia(row: EventRow): Promise<HandlerResult> 
     let llm: Awaited<ReturnType<typeof resolveOrgLlmConfig>> | null = null;
     // De onde veio o MODELO que vai sair (binding do ponto ou padrão da org) —
     // é metade do log estruturado da chamada (issue #2377).
-    let origemDoModelo = "padrao";
+    let origemDoModelo: "padrao" | "binding" = "padrao";
 
     if (bindingDaVisao) {
       try {
@@ -517,11 +522,51 @@ export async function deriveMessageMedia(row: EventRow): Promise<HandlerResult> 
           return null;
         }
       },
+      // Degrau 0b (#4713): o serviço compatível com OpenAI ESCOLHIDO pela
+      // organização. O endereço, o modelo e o idioma são do BINDING do ponto; a
+      // chave é a credencial `custom` da própria organização — o mesmo caminho
+      // que ela já usa para conversar com o gateway dela. Escolha incompleta
+      // (sem endereço ou sem modelo) NÃO chama nada: a escada registra a recusa
+      // e segue; aqui só se entrega o que está gravado.
+      servicoCompativelEscolhido: async () => {
+        if (!precisaTranscricao) return null;
+        const binding = await lerBindingDoPonto(admin, row.organization_id, "transcricao_de_audio");
+        if (binding?.provider !== PROVEDOR_DE_SERVICO_COMPATIVEL) return null;
+        try {
+          const cfg = await resolveOrgLlmConfig(derivePool(), llmCfg, row.organization_id, {
+            provider: PROVEDOR_DE_SERVICO_COMPATIVEL,
+            credentialId: binding.credential_id,
+          });
+          // Endereço próprio exige chave própria (decisão 22-a do produto):
+          // com `base_url` da organização e chave da instalação, a leitura é
+          // recusada em vez de mandar a chave de todas as empresas para o
+          // endereço de uma. A recusa cai na escada, com motivo.
+          if (cfg.origemDaChave !== "credencial_da_organizacao") return null;
+          return {
+            apiKey: cfg.apiKey,
+            baseUrl: binding.base_url,
+            modelId: binding.model_id,
+            languages: binding.languages,
+          };
+        } catch (err) {
+          logger.warn(
+            "[media-derive] serviço compatível com OpenAI escolhido para transcrever, sem credencial utilizável; seguindo a escada",
+            {
+              organization_id: row.organization_id,
+              error: err instanceof Error ? err.message : String(err),
+            },
+          );
+          return null;
+        }
+      },
     });
     logger.info("[media-derive] transcrição resolvida", {
       organization_id: row.organization_id,
       origem: decisao.origem,
       motivo: decisao.motivo,
+      // Escolhas que existiam e não puderam ser cumpridas (#4713) — a diferença
+      // entre "a organização não escolheu nada" e "escolheu e ficou incompleto".
+      recusas: decisao.recusas,
     });
 
     // ─── `nada` é uma RESPOSTA, não um silêncio ─────────────────────────────
@@ -567,7 +612,9 @@ export async function deriveMessageMedia(row: EventRow): Promise<HandlerResult> 
 
     // O 5º argumento é a `base_url` do binding: o factory precisa dela para não
     // cair no endpoint padrão do provedor (ver o comentário lá em cima).
-    const deps = buildDeriveDeps(llm, decisao, row.organization_id, admin, baseUrlDaVisao, chaveEhDaInstalacao, origemDoModelo, avisar);
+    // O degrau 4 fala com a config de CONVERSA, que pode não ser a da visão: a régua do plano
+    // olha a chave dela, não a do binding de visão.
+    const deps = buildDeriveDeps(llm, decisao, row.organization_id, admin, baseUrlDaVisao, chaveEhDaInstalacao, origemDoModelo, avisar, conversa?.origemDaChave ?? null);
 
     const text = await deriveMediaText(msg.type, buffer, msg.media_mime ?? "application/octet-stream", deps);
 
@@ -782,10 +829,12 @@ async function lerBindingDoPonto(
   model_id: string;
   credential_id: string | null;
   base_url: string | null;
+  /** Idioma do ponto (#4713); nulo/vazio = o serviço detecta sozinho. */
+  languages: string[] | null;
 } | null> {
   const { data, error } = await admin
     .from("ai_purpose_bindings")
-    .select("provider, model_id, credential_id, base_url")
+    .select("provider, model_id, credential_id, base_url, languages")
     .eq("organization_id", organizationId)
     .eq("purpose", purpose)
     .eq("is_enabled", true)
@@ -804,6 +853,7 @@ async function lerBindingDoPonto(
       model_id: string;
       credential_id: string | null;
       base_url: string | null;
+      languages: string[] | null;
     } | null) ?? null
   );
 }
@@ -834,8 +884,11 @@ function buildDeriveDeps(
   chaveEhDaInstalacao = false,
   // De onde veio o MODELO (issue #2377): o log da recusa de par precisa dizer
   // se veio do binding do ponto ou do padrao da organizacao.
-  origemDoModelo = "padrao",
+  origemDoModelo: "padrao" | "binding" = "padrao",
   avisar: typeof avisarMidiaNaoLida = avisarMidiaNaoLida,
+  // A chave que o degrau 4 da transcrição carrega (a config de conversa). Sem binding de visão,
+  // é a mesma de `llm`.
+  origemDaChaveDaConversa: OrgLlmConfig["origemDaChave"] | null = llm?.origemDaChave ?? null,
 ): DeriveDeps {
   const registry = createDefaultRegistry();
   // Thunk, não consulta: nada vai ao banco até a visão ser de fato perguntada,
@@ -873,7 +926,9 @@ function buildDeriveDeps(
     purpose: string;
     provider: string;
     model: string;
-    origem: string;
+    origem: EntradaDoGate["origem"];
+    /** De quem é a chave que vai falar nesta chamada; o padrão é a de `llm` (a visão). */
+    origemDaChave?: OrgLlmConfig["origemDaChave"];
   }): Promise<boolean> => {
     if (!llm) return false;
     try {
@@ -885,7 +940,7 @@ function buildDeriveDeps(
         // A mesma chave efetiva do seam: a tela de admin vence, o `.env` é o piso.
         chave: chaveDeOrcamentoDaInstalacao(normalizarChaveDeOrcamento(env.AI_BUDGET_ENFORCEMENT)),
         // O teto do PLANO só vincula a chave da instalação (cobrança do revendedor §5).
-        origemDaChave: llm.origemDaChave,
+        origemDaChave: d.origemDaChave ?? llm.origemDaChave,
         purpose: d.purpose,
         provider: d.provider,
         model: d.model,
@@ -895,6 +950,21 @@ function buildDeriveDeps(
       });
       return false;
     } catch (err) {
+      if (err instanceof LlmModeloForaDoPlanoError) {
+        // Antes do orçamento: subir o limite não resolve um modelo fora do plano.
+        await avisar(
+          orgId,
+          d.tipo,
+          {
+            chave: "o modelo {modelo} não está incluído no plano desta empresa e só roda com a chave dela, então {o_que_nao_saiu} ao provedor",
+            valores: { modelo: d.model, o_que_nao_saiu: { traduzivel: d.oQueNaoSaiu } },
+          },
+          undefined,
+          undefined,
+          "Para resolver, escolha um modelo incluído em Agente de IA › Provedores, ou cadastre e valide a chave da empresa em IA › Credenciais.",
+        );
+        return true;
+      }
       if (!(err instanceof LlmBudgetExceededError)) throw err;
       await avisar(
         orgId,
@@ -1066,7 +1136,9 @@ function buildDeriveDeps(
           {
             role: "user",
             content: [
-              { type: "text", text: "Descreva objetivamente esta imagem em 1-2 frases, em português, para um atendente de vendas entender o que o cliente enviou." },
+              // Documento é TRANSCRITO campo a campo, não resumido (#6163) — o
+              // texto do prompt mora em `lib/messaging/media/prompt-de-visao.ts`.
+              { type: "text", text: PROMPT_DA_VISAO },
               // AI SDK v7: file part com mediaType (o antigo image part é deprecated).
               { type: "file", data: buffer, mediaType: mime.split(";")[0]! },
             ],
@@ -1122,25 +1194,23 @@ function buildDeriveDeps(
       return MARCADOR_NAO_LIDA;
     },
   };
-  // O endereço do serviço de transcrição vem do .env da instalação e a chamada
-  // leva a chave no cabeçalho: mesma recusa do endereço da visão, e antes de a
-  // chave sair daqui.
-  const transcriberDeServico = (
+  // O endereço do serviço de transcrição — o do .env da instalação (degrau 1) ou
+  // o que a organização escolheu no ponto (degrau 0b) — leva a chave no
+  // cabeçalho: mesma recusa do endereço da visão, e antes de a chave sair daqui.
+  // A régua é a de QUEM escolheu o endereço: a instalação pode liberar destinos
+  // internos; a organização, não.
+  const transcriberComDestinoConferido = (
     servico: NonNullable<DeriveDeps["transcriber"]>,
+    enderecoDoServico: string | undefined,
+    quemEscolheu: "instalacao" | "organizacao",
+    oQueConferir: string,
   ): DeriveDeps["transcriber"] => ({
     transcribe: async (audio, mime) => {
-      const enderecoDoServico = env.TRANSCRIPTION_BASE_URL;
       const recusa = enderecoDoServico
-        ? await motivoDaRecusaDeDestino(enderecoDoServico, "instalacao")
+        ? await motivoDaRecusaDeDestino(enderecoDoServico, quemEscolheu)
         : null;
       if (recusa) {
-        await avisar(
-          orgId,
-          "áudio",
-          "o endereço configurado para a transcrição não foi aceito como destino, então não enviei o áudio nem a chave para lá — confira TRANSCRIPTION_BASE_URL; se o serviço roda na rede interna, quem administra a instalação libera o endereço em Administração › Destinos internos",
-          undefined,
-          recusa,
-        );
+        await avisar(orgId, "áudio", oQueConferir, undefined, recusa);
         return MARCADOR_NAO_LIDA;
       }
       return servico.transcribe(audio, mime);
@@ -1154,10 +1224,11 @@ function buildDeriveDeps(
   // por `lib/supabase/admin`.
   // ─── O degrau que a ESCADA escolheu, com a recusa onde ela vale ──────────
   //
-  // Só o degrau 1 (o serviço de transcrição do `.env`) aponta para um
-  // endereço configurado à mão — por isso é o único que ainda passa pela
-  // recusa de destino interno antes da chave sair. Os degraus 2, 3 e 4 vão para
-  // o endereço público do provedor com a chave da própria organização.
+  // Só o degrau 1 (o serviço de transcrição do `.env`) e o 0b (o serviço que a
+  // organização escolheu no ponto) apontam para um endereço configurado à mão
+  // — por isso são os que passam pela recusa de destino interno antes da chave
+  // sair. Os degraus 2, 3 e 4 vão para o endereço público do provedor com a
+  // chave da própria organização.
   // `semTranscricao` continua sendo o fallback de quem não é áudio (vídeo e
   // imagem têm o caminho deles), porque o degrau 5 `nada` já foi tratado no
   // corpo do handler — lá em cima, com `failed` + motivo.
@@ -1197,6 +1268,7 @@ function buildDeriveDeps(
           provider: decisao.anuncio.provider,
           model: decisao.anuncio.modelId ?? "",
           origem: decisao.origem,
+          ...(origemDaChaveDaConversa !== null ? { origemDaChave: origemDaChaveDaConversa } : {}),
         })
       ) {
         return MARCADOR_NAO_LIDA;
@@ -1207,10 +1279,22 @@ function buildDeriveDeps(
   const transcriber: DeriveDeps["transcriber"] = !decisao.transcriber
     ? semTranscricao
     : decisao.origem === "servico_da_instalacao"
-      ? transcriberDeServico(comCusto(decisao.transcriber))
-      : decisao.origem === "modelo_da_organizacao"
-        ? transcriberDoModelo(comCusto(decisao.transcriber))
-        : comCusto(decisao.transcriber);
+      ? transcriberComDestinoConferido(
+          comCusto(decisao.transcriber),
+          env.TRANSCRIPTION_BASE_URL,
+          "instalacao",
+          "o endereço configurado para a transcrição não foi aceito como destino, então não enviei o áudio nem a chave para lá — confira TRANSCRIPTION_BASE_URL; se o serviço roda na rede interna, quem administra a instalação libera o endereço em Administração › Destinos internos",
+        )
+      : decisao.origem === "servico_compativel_da_organizacao"
+        ? transcriberComDestinoConferido(
+            comCusto(decisao.transcriber),
+            decisao.enderecoDaOrganizacao,
+            "organizacao",
+            "o endereço escolhido pela empresa para a transcrição não foi aceito como destino, então não enviei o áudio nem a chave para lá — confira o endereço do serviço de transcrição em Agente de IA e Provedores; endereço escolhido pela empresa não pode apontar para a rede interna do servidor",
+          )
+        : decisao.origem === "modelo_da_organizacao"
+          ? transcriberDoModelo(comCusto(decisao.transcriber))
+          : comCusto(decisao.transcriber);
   return {
     transcriber,
     describeImage,
@@ -1357,6 +1441,13 @@ function registrarChamadaDeMidia(
  * instalação. Síncrono quando a tabela resolve — o INSERT sai na hora, como antes
  * —, e uma promessa só no caso do catálogo. `custoDoModeloForaDoMotor` nunca
  * rejeita: banco fora do ar vira custo nulo com aviso.
+ *
+ * O degrau do Haiku 5.5 entra pela porta única (`centsComDegrau`, #5239), aplicado
+ * ao número que a decisão escolheu: a mídia precifica UMA requisição, então o
+ * `inputTokens` dela é o que a régua lê — venha o preço da tabela do motor ou do
+ * catálogo da instalação, como na rota legada (`lib/ai/cost.ts`). Sem isto, a
+ * visão e a transcrição pelo modelo da conversa gravavam o preço de tabela e
+ * ficavam até 5× abaixo da fatura acima de 100 mil tokens de entrada.
  */
 function custoComCatalogo(
   model: string,
@@ -1377,10 +1468,12 @@ function custoComCatalogo(
       daTabelaDoMotor,
       doCatalogoDaInstalacao,
     });
-  if (daTabelaDoMotor !== null) return linhaCom(decidir().costCents);
-  return custoDoModeloForaDoMotor(derivePool(), { model, provider, usage: uso, log: logger }).then((doCatalogo) =>
-    linhaCom(decidir(doCatalogo).costCents),
-  );
+  // O degrau é da CHAMADA, não da tabela: aplicado depois da decisão, cobre a
+  // tabela do motor e o catálogo da instalação com a mesma regra (#5239).
+  const linhaDe = (doCatalogoDaInstalacao?: number | null) =>
+    linhaCom(centsComDegrau(decidir(doCatalogoDaInstalacao).costCents, model, uso.inputTokens));
+  if (daTabelaDoMotor !== null) return linhaDe();
+  return custoDoModeloForaDoMotor(derivePool(), { model, provider, usage: uso, log: logger }).then(linhaDe);
 }
 
 /**

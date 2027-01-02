@@ -52,6 +52,9 @@ export const TEXTOS_APARENCIA = {
   "Original": { es: "Original" },
   "O visual de fábrica do sistema, sem template. Os ajustes de personalização continuam valendo.": { es: "El aspecto de fábrica del sistema, sin plantilla. Los ajustes de personalización siguen valiendo." },
   "Aplicado": { es: "Aplicado" },
+  "Menta": { es: "Menta" },
+  "Fresco e próximo": { es: "Fresco y cercano" },
+  "Menu verde-noite com o item ativo em menta, papel claro e cantos bem redondos, com a letra Poppins. Leve e simpático, com ar de aplicativo de conversa.": { es: "Menú verde noche con el elemento activo en menta, papel claro y esquinas bien redondas, con la letra Poppins. Ligero y simpático, con aire de aplicación de chat." },
   "Obsidiana": { es: "Obsidiana" },
   "Luxo noturno": { es: "Lujo nocturno" },
   "Preto profundo com um brilho dourado vindo do alto, menu escuro e títulos em serifa. A sensação de abrir um produto caro.": { es: "Negro profundo con un brillo dorado desde arriba, menú oscuro y títulos con serifa. La sensación de abrir un producto caro." },
@@ -88,4 +91,7 @@ export const TEXTOS_APARENCIA = {
   "Estúdio": { es: "Estudio" },
   "Neutro e leve": { es: "Neutro y ligero" },
   "Papel off-white limpo, cantos generosos, sombras suaves e azul cobalto nas ações. Visual leve e arejado com Plus Jakarta Sans.": { es: "Papel off-white limpio, esquinas generosas, sombras suaves y azul cobalto en las acciones. Aspecto ligero y aireado con Plus Jakarta Sans." },
+  "Jade": { es: "Jade" },
+  "Vidro líquido": { es: "Vidrio líquido" },
+  "Menu preto de vidro líquido, conteúdo branco e verde vivo nas ações; no escuro, verde profundo com luz verde e ciano. Cantos bem arredondados e Inter.": { es: "Menú negro de vidrio líquido, contenido blanco y verde vivo en las acciones; en el modo oscuro, verde profundo con luz verde y cian. Esquinas bien redondeadas e Inter." },
 };

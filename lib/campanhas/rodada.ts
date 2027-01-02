@@ -67,6 +67,7 @@ import { rodarCampanhaEmTransmissao } from "./transmissao";
 import { escolherNumero, poolDaCampanha, type NumeroDisponivel } from "./rodizio";
 import { podeMandarAgora, proximaTentativa, type RitmoDaCampanha } from "./ritmo";
 import { nomeDoContato } from "@/lib/contacts/rotulo-do-contato";
+import { CODIGO_DO_ENVIO_INCERTO, mensagemIncerta } from "@/lib/channels/falha-de-envio";
 import { TEXTO_DA_EXCLUSAO } from "./tipos";
 
 export interface ResultadoDaRodada {
@@ -158,6 +159,7 @@ interface CampanhaRow {
   message_body: string | null;
   content_version: number;
   intervalo_segundos: number | null;
+  intervalo_max_segundos: number | null;
   janela_inicio_hora: number | null;
   janela_fim_hora: number | null;
   teto_diario: number | null;
@@ -183,7 +185,7 @@ interface CampanhaRow {
 
 const COLUNAS_DA_CAMPANHA =
   "id, organization_id, channel_session_id, name, message_body, content_version, " +
-  "intervalo_segundos, janela_inicio_hora, janela_fim_hora, teto_diario, teto_horario, " +
+  "intervalo_segundos, intervalo_max_segundos, janela_inicio_hora, janela_fim_hora, teto_diario, teto_horario, " +
   "message_mode, provider_template_name, provider_template_language, velocidade, started_at, paused_at, " +
   "provider_template_variables, provider_broadcast_id, split_messages, " +
   "midia_storage_path, midia_media_mime, midia_media_size_bytes";
@@ -646,6 +648,8 @@ async function rodarUmaCampanha(
     // Na rápida o intervalo não vale: a rajada tem o próprio espaçamento, e um
     // intervalo de campanha a reduziria a uma mensagem por rodada.
     intervaloSegundos: emRajada(campanha) ? null : campanha.intervalo_segundos,
+    intervaloMaxSegundos: emRajada(campanha) ? null : campanha.intervalo_max_segundos,
+    semente: campanha.id,
     janelaInicioHora: campanha.janela_inicio_hora,
     janelaFimHora: campanha.janela_fim_hora,
     tetoDiario: campanha.teto_diario,
@@ -932,7 +936,9 @@ async function rodarUmaCampanha(
         sent_at: falhou ? null : agora.toISOString(),
         // O código da PLATAFORMA quando há (131050, 132015…): é ele que a tela
         // traduz em motivo e que decide se a campanha para.
-        last_error_code: falhou ? (codigoDaFalha ?? "send_failed") : null,
+        last_error_code: falhou
+          ? (codigoDaFalha ?? (mensagemIncerta(erro) ? CODIGO_DO_ENVIO_INCERTO : "send_failed"))
+          : null,
         last_error_detail: falhou ? (erro.error_message ?? null) : null,
         // O `message_id` só pode ser gravado AQUI: a coluna tem FK para
         // `messages`, e a linha da mensagem só existe depois do envio. Gravá-lo

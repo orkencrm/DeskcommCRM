@@ -1293,6 +1293,7 @@ async function pedirDespachoDoAgente(admin: Admin, entrada: EntradaDeMensagem): 
       organizationId: entrada.organizationId,
       conversationId: entrada.conversationId,
       contactId: entrada.contactId,
+      channelSessionId: entrada.channelSessionId,
       messageId: entrada.messageId,
       texto: entrada.texto,
     },
@@ -1300,6 +1301,7 @@ async function pedirDespachoDoAgente(admin: Admin, entrada: EntradaDeMensagem): 
       organizationId: entrada.organizationId,
       conversationId: entrada.conversationId,
       contactId: entrada.contactId,
+      channelSessionId: entrada.channelSessionId,
       messageId: entrada.messageId,
       texto: entrada.texto,
     }),
@@ -1430,11 +1432,13 @@ async function guardarOrigemDaPagina(
     }
 
     // `cliqueEm` é a hora do clique gravado pelo link (só no caminho do ref):
-    // é ela, e não a hora desta mensagem, que entra no `fbc`.
+    // é ela, e não a hora desta mensagem, que entra no `fbc` quando o clique
+    // não trouxe o cookie `_fbc` do Pixel (#5391).
     const origem = {
       utm,
       capturadaEm: new Date().toISOString(),
       cliqueEm: casado?.criadoEm ?? null,
+      ...(casado?.cookiesDoPixel ? { cookiesDoPixel: casado.cookiesDoPixel } : {}),
     };
 
     const gravou = await estamparOrigemDaPagina(admin, entrada.organizationId, entrada.contactId, origem);

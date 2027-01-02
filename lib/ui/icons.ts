@@ -21,6 +21,7 @@ export {
   Robot,
   Sparkle,
   ShieldCheck,
+  ShieldWarning,
   Gear,
   House,
   // admin platform
@@ -112,7 +113,9 @@ export {
   InstagramLogo,
   MessengerLogo,
   TelegramLogo,
+  ChatText,
   TiktokLogo,
+  YoutubeLogo,
   Phone,
   PhoneIncoming,
   PhoneOutgoing,
@@ -129,6 +132,7 @@ export {
   LockOpen,
   Receipt,
   Tag,
+  ToggleLeft,
   Question,
   Keyboard,
   // followup flow builder (Task 6.2)
@@ -155,6 +159,9 @@ export {
   ArrowCircleUp,
   // navegação agrupada (registro em lib/navigation/registry.ts)
   Funnel,
+  // painel de filtros e ordem da fila do Inbox
+  SlidersHorizontal,
+  ArrowsDownUp,
   BookOpen,
   Key,
   UserCircle,
