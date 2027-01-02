@@ -99,6 +99,8 @@ export const VAZIO: Record<string, string | { nulo: string; lista: string }> = {
   variacoes: "Nenhuma: manda sempre o mesmo texto",
   enviar_como: "Como arquivo comum",
   fallback_template_id: "Nenhum: se o número só aceitar modelo, a mensagem não sai",
+  primeira_mensagem: "Desligada: a IA fala primeiro",
+  template_id: "Nenhuma escolhida: a mensagem pronta não é enviada",
   template_values: "Nada: modelo com espaço para preencher não sai",
   lost_reason: "Nenhum",
   tags: "Nenhuma",
