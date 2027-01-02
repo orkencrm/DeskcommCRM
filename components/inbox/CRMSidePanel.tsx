@@ -35,7 +35,7 @@ import { toast } from "sonner";
 import type { ConversationWithContact } from "@/hooks/inbox/useConversationsRealtime";
 import { activityLabel, actorLabel, actorShape } from "@/lib/leads/activity-vocabulary";
 import { autorDaIntegracao, type IntegracaoDaAtividade } from "@/lib/leads/integracao-da-atividade";
-import { soChavesAlteradas } from "@/lib/leads/custom-fields-so-diff";
+import { MOEDA_PADRAO, formatValorDoNegocio } from "@/lib/money";
 import { rotuloDaRecorrencia } from "@/lib/leads/valor-recorrente";
 import { MOEDA_PADRAO } from "@/lib/money";
 import { ConversationTagsEditor } from "./ConversationTagsEditor";
